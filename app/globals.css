@@ -5,8 +5,9 @@
   font-display: swap;
   src: url('/fonts/manrope-latin-ext.woff2') format('woff2');
   unicode-range:
-    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
-    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
 }
 @font-face {
   font-family: 'Manrope';
@@ -1298,5 +1299,103 @@ main.wrap {
 @media (max-width: 359px) {
   .toolbar > .choice.compact-label svg:last-of-type {
     display: none;
+  }
+}
+
+/* Resource covers use the same collection layout and controls as scores. */
+.resource-empty {
+  max-width: 418px;
+  padding-top: clamp(45px, 11vh, 120px);
+}
+.resource-empty .book-print {
+  width: 168px;
+  height: auto;
+  margin-bottom: 25px;
+}
+.resource-empty p {
+  max-width: 365px;
+}
+.resources.gallery .perform-hint.resume {
+  opacity: 1;
+  transform: none;
+  font-variant-numeric: tabular-nums;
+}
+.resources .pin[aria-pressed='true'] {
+  color: #b73b15;
+}
+.resources .pin svg {
+  transform: rotate(30deg);
+}
+.resources .pin[aria-pressed='true'] svg {
+  transform: none;
+}
+.resources .byline:empty {
+  display: none;
+}
+.resource-toolbar + .result-bar span {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 761px) {
+  .resources.rows .byline:empty {
+    display: block;
+  }
+  .resources.rows .byline:empty::before {
+    content: '—';
+  }
+}
+@media (min-width: 901px) and (max-width: 1050px) {
+  .resource-toolbar > .choice:first-of-type {
+    max-width: 23%;
+  }
+}
+.resources .band {
+  min-height: 32px;
+}
+@media (min-width: 761px) and (max-width: 930px) {
+  .top .wrap {
+    gap: 24px;
+  }
+  nav {
+    gap: 20px;
+  }
+  nav button {
+    font-size: 0.9375rem;
+  }
+  .profile {
+    margin-left: 5px;
+  }
+}
+@media (max-width: 650px) {
+  nav {
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .resource-toolbar {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr) 78px;
+  }
+  .resource-toolbar > .choice {
+    padding: 0 8px;
+    gap: 3px;
+    font-size: 0.82rem;
+  }
+  .resources .perform-hint.resume {
+    bottom: 8px;
+    left: 8px;
+    padding: 5px 8px;
+    font-size: 0.8125rem;
+  }
+  .resources.rows .meta {
+    gap: 6px;
+  }
+}
+@media (max-width: 365px) {
+  nav {
+    gap: 5px;
+  }
+  nav button {
+    font-size: 0.84rem;
+  }
+  .resource-toolbar .choice span {
+    font-size: 0.75rem;
   }
 }

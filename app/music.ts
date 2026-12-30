@@ -28,15 +28,31 @@ export interface Piece extends Entry {
   lastPlayed?: string
   favorite: boolean
 }
+export interface Resource extends Entry {
+  kind: 'resource'
+  author: string
+  category: string
+  pages: string[]
+  notes: string
+  favorite: boolean
+  cover: number
+  customCover?: Piece['customCover']
+}
 export interface Setlist extends Entry {
   kind: 'set'
   items: string[]
 }
-export type RecordItem = Piece | Setlist
+export type RecordItem = Piece | Resource | Setlist
 export const samples = practice as Piece[]
 
 export function partsOf(p: Piece): ScorePart[] {
   return [{ id: p.partId ?? 'main', part: p.part, pages: p.pages }, ...(p.additionalParts ?? [])]
+}
+
+export function fileKeys(item: Piece | Resource) {
+  const keys = item.kind === 'piece' ? partsOf(item).flatMap((part) => part.pages) : [...item.pages]
+  if (item.customCover) keys.push(item.customCover.key)
+  return keys
 }
 
 export function assignedPart(p: Piece): ScorePart {

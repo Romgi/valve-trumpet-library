@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { libraryAccess } from '@/app/access'
 import { validSheet, remove, failure, fetchLibrary, saveRecord } from '@/app/storage'
-import { partsOf, samples, type Piece } from '@/app/music'
+import { fileKeys, partsOf, sample, samples, type Piece, type Resource } from '@/app/music'
 import { partKey } from '@/app/parts'
 
 export const dynamic = 'force-dynamic'
@@ -15,29 +15,36 @@ const base = z.object({
   title: z.string().trim().min(1).max(220),
   added: z.number().int().nonnegative(),
 })
+const pagedRecord = base.extend({
+  pages,
+  notes: z.string().trim().max(8000),
+  favorite: z.boolean(),
+  cover: z.number().int().min(0).max(99),
+  customCover: z
+    .object({ key: z.string().regex(validSheet), position: z.number().int().min(0).max(100) })
+    .optional(),
+})
 const record = z.discriminatedUnion('kind', [
-  base.extend({
+  pagedRecord.extend({
     kind: z.literal('piece'),
     composer: z.string().trim().max(200),
     part,
-    pages,
     partId: id.optional(),
     additionalParts: z.array(z.object({ id, part, pages })).max(99).optional(),
     assignedPartId: id.optional(),
-    notes: z.string().trim().max(8000),
-    favorite: z.boolean(),
     bands: z.array(z.string().trim().min(1).max(120)).max(40),
-    cover: z.number().int().min(0).max(99),
-    customCover: z
-      .object({ key: z.string().regex(validSheet), position: z.number().int().min(0).max(100) })
-      .optional(),
     received: z.string().date().optional(),
     lastPlayed: z.string().date().optional(),
+  }),
+  pagedRecord.extend({
+    kind: z.literal('resource'),
+    author: z.string().trim().max(200),
+    category: z.string().trim().min(1).max(60),
   }),
   base.extend({ kind: z.literal('set'), items: z.array(id).max(1000) }),
 ])
 
-function validatePiece(piece: Piece) {
+function validateParts(piece: Piece) {
   const parts = partsOf(piece)
   const ids = new Set(parts.map((p) => p.id))
   if (ids.size !== parts.length) return 'Each part needs a unique ID.'
@@ -47,14 +54,17 @@ function validatePiece(piece: Piece) {
     const names = new Set(parts.map((p) => partKey(p.part)))
     if (names.has('') || names.size !== parts.length) return 'Give each part a distinct name.'
   }
+}
 
-  const prefix = piece.id + '/'
-  const cover = piece.customCover?.key
+function validateFiles(item: Piece | Resource) {
+  if (item.kind === 'resource' && sample(item.id)) return 'Invalid resource ID.'
+  const prefix = item.id + '/'
+  const cover = item.customCover?.key
   if (cover && !cover.startsWith(prefix)) return 'Invalid cover. Choose a different image.'
-  const practice = samples.find((p) => p.id === piece.id)
-  for (const { pages } of parts) {
+  const practice = samples.find((p) => p.id === item.id)
+  for (const { pages } of item.kind === 'piece' ? partsOf(item) : [item]) {
     for (const page of pages) {
-      if (page === cover) return 'The cover must be separate from your sheet music.'
+      if (page === cover) return 'The cover must be separate from the pages.'
       if (validSheet.test(page) && page.startsWith(prefix)) continue
       if (!practice?.pages.includes(page)) return 'Invalid page. Add the page again.'
     }
@@ -62,10 +72,8 @@ function validatePiece(piece: Piece) {
 }
 
 // Shared sheets can move between parts. Only discard images the entire piece has stopped using.
-function ownedFiles(piece: Piece) {
-  const keys = partsOf(piece).flatMap((p) => p.pages)
-  if (piece.customCover) keys.push(piece.customCover.key)
-  return keys.filter((key) => key.startsWith(piece.id + '/') && validSheet.test(key))
+function ownedFiles(item: Piece | Resource) {
+  return fileKeys(item).filter((key) => key.startsWith(item.id + '/') && validSheet.test(key))
 }
 
 export async function GET() {
@@ -84,20 +92,26 @@ export async function POST(req: Request) {
   const parsed = z
     .object({ item: record, del: z.boolean().optional() })
     .safeParse(await req.json().catch(() => null))
-  if (!parsed.success) return failure('Check your piece details and page count, then try again.')
+  if (!parsed.success) return failure('Check the details and page count, then try again.')
   const { item, del } = parsed.data
   if (item.kind === 'piece') {
-    const error = validatePiece(item)
+    const error = validateParts(item)
+    if (error) return failure(error)
+  }
+  if (item.kind !== 'set') {
+    const error = validateFiles(item)
     if (error) return failure(error)
   }
   const result = await saveRecord(item, !!del)
   if ('issue' in result) {
-    const name = item.kind === 'piece' ? 'piece' : 'setlist'
+    const name = item.kind === 'set' ? 'setlist' : item.kind
     switch (result.issue) {
       case 'busy':
         return failure('The library is busy. Wait a moment and try again without refreshing.', 503)
       case 'removed':
         return failure('This ' + name + ' has already been removed from the library.', 409)
+      case 'kind':
+        return failure('A different type of item already uses this ID.', 409)
       case 'incompatible':
         return failure(
           'This version of Valve can’t edit all the saved parts. Open the latest version of Valve.',
@@ -115,8 +129,8 @@ export async function POST(req: Request) {
     }
   }
   const { previous, saved } = result
-  if (previous?.kind === 'piece') {
-    const next = new Set(del || saved.kind !== 'piece' ? [] : ownedFiles(saved))
+  if (previous && previous.kind !== 'set') {
+    const next = new Set(del || saved.kind === 'set' ? [] : ownedFiles(saved))
     const removed = ownedFiles(previous).filter((key) => !next.has(key))
     if (removed.length) await remove(removed).catch(() => console.error('Page cleanup failed'))
   }

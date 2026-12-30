@@ -41,7 +41,7 @@ export async function fetchLibrary() {
 
 type SaveResult =
   | { previous?: RecordItem; saved: RecordItem }
-  | { issue: 'removed' | 'incompatible' | 'busy' }
+  | { issue: 'removed' | 'kind' | 'incompatible' | 'busy' }
   | { issue: 'changed'; current: RecordItem }
 
 export async function saveRecord(item: RecordItem, deleting: boolean): Promise<SaveResult> {
@@ -60,7 +60,7 @@ export async function saveRecord(item: RecordItem, deleting: boolean): Promise<S
     // Return the original result without writing again or deleting any more files.
     if (previous === null) return deleting ? { saved } : { issue: 'removed' }
     if (!previous && (deleting || item.revision !== 0)) return { issue: 'removed' }
-    if (previous && previous.kind !== item.kind) return { issue: 'incompatible' }
+    if (previous && previous.kind !== item.kind) return { issue: 'kind' }
     if (previous && previous.revision !== item.revision) {
       if (!deleting && previous.revision === saved.revision && sameData(previous, saved))
         return { saved: previous }

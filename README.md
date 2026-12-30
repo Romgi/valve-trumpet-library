@@ -10,6 +10,12 @@ The first score becomes **My part**, including when you open an older single-par
 
 In the library or favorites, sort by **Instrument part** to group pieces by assignment. Numbered parts sort numerically. **Search options → Instrument part** finds every piece containing that part and opens the matching score. Select **Only when it’s my part** to narrow the results to your assignments. Equivalent labels such as “1st Trumpet” and “Trumpet 1” sort and filter together while keeping their original spelling.
 
+## Resources
+
+Open **Resources → Add resource** to combine PDFs and photos into a study book, scale sheet or other practice material. Each resource can hold up to 500 pages. Choose a category or type your own. Custom categories stay available while they are in use. Search by title, author, category or practice notes. Pin frequently used items to keep them at the top.
+
+Tap a cover to resume on this device. Under the three-dot menu, choose **Start from page 1** to start over, edit the resource or download the pages as a PDF. Bookmark `/?view=resources` to go straight to this section. Resources stay separate from pieces, band filters and setlists.
+
 ## On the stand
 
 Open a score and enter full screen. Use the left and right sides to turn, or switch to continuous scrolling. Two-page mode advances one sheet at a time. The center reveals the controls. Reading preferences and resume positions stay on the device.

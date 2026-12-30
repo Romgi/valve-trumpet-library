@@ -48,6 +48,7 @@ function suggestName(current: string, scores: ScorePart[]) {
 
 export default function Editor({
   original,
+  resource = false,
   initialPartId,
   close,
   save,
@@ -57,6 +58,7 @@ export default function Editor({
   nextCover,
 }: {
   original?: Piece
+  resource?: boolean
   initialPartId?: string
   close: () => void
   save: (p: Piece) => Promise<void>
@@ -65,13 +67,15 @@ export default function Editor({
   parts: string[]
   nextCover: number
 }) {
+  const itemName = resource ? 'resource' : 'piece'
+  const notesLabel = resource ? 'Practice notes' : 'Rehearsal notes'
   const [p, set] = useState<Piece>(
     () =>
       original || {
         kind: 'piece',
         id: crypto.randomUUID(),
         title: '',
-        part: 'B♭ Trumpet',
+        part: resource ? 'Study book' : 'B♭ Trumpet',
         composer: '',
         bands: [],
         pages: [],
@@ -203,7 +207,11 @@ export default function Editor({
           f,
           (blob) => {
             if (score.pages.length + added.length >= 500)
-              throw Error('Each part can hold up to 500 pages. Try a smaller group of files.')
+              throw Error(
+                resource
+                  ? 'A resource can hold up to 500 pages. Split the book into smaller volumes.'
+                  : 'Each part can hold up to 500 pages. Try a smaller group of files.',
+              )
             added.push(local(blob))
             setTask('Reading page ' + (score.pages.length + added.length) + '…')
           },
@@ -281,9 +289,13 @@ export default function Editor({
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (task || saving || submitting.current) return
-    if (!p.title.trim()) return setError('Give the piece a title.')
+    if (!p.title.trim()) return setError('Give the ' + itemName + ' a title.')
     const names = new Set<string>()
     for (const [i, s] of scores.entries()) {
+      if (resource && !s.part.trim()) {
+        partField.current?.focus()
+        return setError('Choose or type a category for your resource.')
+      }
       const name = partKey(s.part)
       if ((multiple && !name) || names.has(name)) {
         selectPart(s.id)
@@ -296,6 +308,7 @@ export default function Editor({
       }
       names.add(name)
       if (!s.pages.length) {
+        if (resource) return setError('Add at least one PDF or image to your resource.')
         selectPart(s.id)
         partField.current?.scrollIntoView({ block: 'center' })
         return setError('Add a PDF or photo for ' + (s.part.trim() || 'this part') + '.')
@@ -319,7 +332,7 @@ export default function Editor({
         ...p.customCover,
         key: await uploadImage(p.customCover.key, 'Uploading cover…'),
       }
-      setTask('Saving piece…')
+      setTask('Saving ' + itemName + '…')
       await save(withParts({ ...p, customCover, bands: appliedBands() }, uploaded, mine))
     } catch (e) {
       submitting.current = false
@@ -330,7 +343,7 @@ export default function Editor({
   }
   const locked = !!task || saving
   return (
-    <Modal title={original ? 'Edit piece' : 'Add piece'} close={cancel} busy={saving} wide>
+    <Modal title={(original ? 'Edit ' : 'Add ') + itemName} close={cancel} busy={saving} wide>
       {discard ? (
         <div className="discard">
           <h3>Discard your changes?</h3>
@@ -371,8 +384,8 @@ export default function Editor({
         <form onSubmit={submit}>
           <div className="editor-body">
             <fieldset disabled={saving} className="edit-fields">
-              <label className="field">
-                Piece title
+              <label className={resource ? 'field span' : 'field'}>
+                {resource ? 'Resource title' : 'Piece title'}
                 <input
                   type="text"
                   required
@@ -383,11 +396,11 @@ export default function Editor({
                 />
               </label>
               <label className="field">
-                Composer
+                {resource ? 'Author' : 'Composer'}
                 <input
                   list="composers"
                   maxLength={200}
-                  placeholder="Composer name"
+                  placeholder={resource ? 'Author name' : 'Composer name'}
                   value={p.composer}
                   onChange={(e) => update({ composer: e.target.value })}
                 />
@@ -397,100 +410,136 @@ export default function Editor({
                   <option key={c} value={c} />
                 ))}
               </datalist>
-            </fieldset>
-            <section className="part-editor" aria-label="Instrument parts">
-              <div className="part-heading">
-                <h3>{multiple ? 'Instrument parts' : 'Instrument part'}</h3>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={locked || scores.length >= 100}
-                  onClick={addPart}
-                >
-                  <Plus size={17} /> Add part
-                </button>
-              </div>
-              {multiple && (
-                <div className="part-list" role="group" aria-label="Select part to edit">
-                  {scores.map((s, i) => (
-                    <button
-                      type="button"
-                      key={s.id}
-                      ref={editing === s.id ? currentButton : null}
-                      aria-pressed={editing === s.id}
-                      disabled={locked}
-                      onClick={() => selectPart(s.id)}
-                    >
-                      <strong>{s.part.trim() || 'Part ' + (i + 1)}</strong>
-                      <small>
-                        {s.id === mine && 'My part · '}
-                        {plural(s.pages.length, 'page')}
-                      </small>
-                    </button>
-                  ))}
-                </div>
-              )}
-              <fieldset disabled={locked} className="part-fields">
-                <div className="part-input">
-                  <input
-                    ref={partField}
-                    aria-label="Instrument part"
-                    maxLength={120}
-                    placeholder="Choose or type a part"
-                    value={score.part}
-                    onChange={(e) => changePart({ part: e.target.value })}
-                  />
-                  <label className="part-picker" title="Choose an instrument part">
-                    <ChevronDown size={17} />
-                    <select
-                      aria-label="Choose an instrument part"
+              {resource && (
+                <div className="field">
+                  <label htmlFor="resource-category">Category</label>
+                  <div className="part-input">
+                    <input
+                      id="resource-category"
+                      ref={partField}
+                      maxLength={60}
+                      required
+                      placeholder="Choose or type a category"
                       value={score.part}
                       onChange={(e) => changePart({ part: e.target.value })}
-                    >
-                      <option value="">{multiple ? 'Custom name' : 'No part'}</option>
-                      {[...new Set([...partPresets, ...parts, score.part])]
-                        .filter(Boolean)
-                        .map((v) => (
-                          <option key={v} value={v} disabled={otherNames.has(partKey(v))}>
-                            {v}
+                    />
+                    <label className="part-picker" title="Choose a category">
+                      <ChevronDown size={17} />
+                      <select
+                        aria-label="Choose a category"
+                        value={score.part}
+                        onChange={(e) => {
+                          changePart({ part: e.target.value })
+                          if (!e.target.value) partField.current?.focus()
+                        }}
+                      >
+                        {[...new Set([...parts, score.part])].filter(Boolean).map((name) => (
+                          <option value={name} key={name}>
+                            {name}
                           </option>
                         ))}
-                    </select>
-                  </label>
+                        <option value="">Custom category</option>
+                      </select>
+                    </label>
+                  </div>
                 </div>
-                {mine === editing ? (
-                  <span className="mine-part">
-                    <UserRoundCheck size={18} /> My part
-                  </span>
-                ) : (
+              )}
+            </fieldset>
+            {!resource && (
+              <section className="part-editor" aria-label="Instrument parts">
+                <div className="part-heading">
+                  <h3>{multiple ? 'Instrument parts' : 'Instrument part'}</h3>
                   <button
-                    className="plain"
                     type="button"
-                    onClick={() => {
-                      setMine(editing)
-                      dirty(true)
-                    }}
+                    className="secondary"
+                    disabled={locked || scores.length >= 100}
+                    onClick={addPart}
                   >
-                    <UserRound size={18} /> Set as my part
+                    <Plus size={17} /> Add part
                   </button>
-                )}
+                </div>
                 {multiple && (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label="Remove part"
-                    title="Remove part"
-                    onClick={() => setRemoving(true)}
-                  >
-                    <Trash2 size={18} />
-                  </button>
+                  <div className="part-list" role="group" aria-label="Select part to edit">
+                    {scores.map((s, i) => (
+                      <button
+                        type="button"
+                        key={s.id}
+                        ref={editing === s.id ? currentButton : null}
+                        aria-pressed={editing === s.id}
+                        disabled={locked}
+                        onClick={() => selectPart(s.id)}
+                      >
+                        <strong>{s.part.trim() || 'Part ' + (i + 1)}</strong>
+                        <small>
+                          {s.id === mine && 'My part · '}
+                          {plural(s.pages.length, 'page')}
+                        </small>
+                      </button>
+                    ))}
+                  </div>
                 )}
-              </fieldset>
-            </section>
+                <fieldset disabled={locked} className="part-fields">
+                  <div className="part-input">
+                    <input
+                      ref={partField}
+                      aria-label="Instrument part"
+                      maxLength={120}
+                      placeholder="Choose or type a part"
+                      value={score.part}
+                      onChange={(e) => changePart({ part: e.target.value })}
+                    />
+                    <label className="part-picker" title="Choose an instrument part">
+                      <ChevronDown size={17} />
+                      <select
+                        aria-label="Choose an instrument part"
+                        value={score.part}
+                        onChange={(e) => changePart({ part: e.target.value })}
+                      >
+                        <option value="">{multiple ? 'Custom name' : 'No part'}</option>
+                        {[...new Set([...partPresets, ...parts, score.part])]
+                          .filter(Boolean)
+                          .map((v) => (
+                            <option key={v} value={v} disabled={otherNames.has(partKey(v))}>
+                              {v}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  </div>
+                  {mine === editing ? (
+                    <span className="mine-part">
+                      <UserRoundCheck size={18} /> My part
+                    </span>
+                  ) : (
+                    <button
+                      className="plain"
+                      type="button"
+                      onClick={() => {
+                        setMine(editing)
+                        dirty(true)
+                      }}
+                    >
+                      <UserRound size={18} /> Set as my part
+                    </button>
+                  )}
+                  {multiple && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="Remove part"
+                      title="Remove part"
+                      onClick={() => setRemoving(true)}
+                    >
+                      <Trash2 size={18} />
+                    </button>
+                  )}
+                </fieldset>
+              </section>
+            )}
             <input
               ref={picker}
               type="file"
-              aria-label="Upload sheet music"
+              aria-label={resource ? 'Upload resource pages' : 'Upload sheet music'}
               multiple
               hidden
               accept="application/pdf,.pdf,image/*"
@@ -520,7 +569,11 @@ export default function Editor({
               {score.pages.length ? <Plus /> : <UploadCloud size={26} />}
               <strong>{score.pages.length ? 'Add more pages' : 'Choose PDFs or images'}</strong>
               {!score.pages.length && (
-                <span>Drop files here or select multiple photos for this part.</span>
+                <span>
+                  {resource
+                    ? 'Combine PDFs and photos into one resource, up to 500 pages.'
+                    : 'Drop files here or select multiple photos for this part.'}
+                </span>
               )}
             </button>
             {score.pages.length > 0 && (
@@ -534,141 +587,150 @@ export default function Editor({
                   <ChevronDown size={18} />
                   {showPages ? 'Hide pages' : 'Manage pages'} ({score.pages.length})
                 </button>
-                <div className="thumbnails" hidden={!showPages}>
-                  {score.pages.map((s, i) => (
-                    <div
-                      className="thumb"
-                      key={s}
-                      draggable={!locked}
-                      onDragOver={(e) => e.preventDefault()}
-                      onDragStart={(e) => e.dataTransfer.setData('application/x-valve', String(i))}
-                      onDrop={(e) => {
-                        const num = e.dataTransfer.getData('application/x-valve')
-                        if (/^\d+$/.test(num) && +num < score.pages.length && !locked) {
-                          e.preventDefault()
-                          changePart({ pages: move(score.pages, +num, i) })
+                {showPages && (
+                  <div className="thumbnails">
+                    {score.pages.map((s, i) => (
+                      <div
+                        className="thumb"
+                        key={s}
+                        draggable={!locked}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDragStart={(e) =>
+                          e.dataTransfer.setData('application/x-valve', String(i))
                         }
-                      }}
-                    >
-                      <div className="thumb-image">
-                        <img
-                          draggable={false}
-                          src={imageURL(s)}
-                          alt={'Page ' + (i + 1)}
-                          loading="lazy"
-                        />
-                        <span>{i + 1}</span>
+                        onDrop={(e) => {
+                          const num = e.dataTransfer.getData('application/x-valve')
+                          if (/^\d+$/.test(num) && +num < score.pages.length && !locked) {
+                            e.preventDefault()
+                            changePart({ pages: move(score.pages, +num, i) })
+                          }
+                        }}
+                      >
+                        <div className="thumb-image">
+                          <img
+                            draggable={false}
+                            src={imageURL(s)}
+                            alt={'Page ' + (i + 1)}
+                            loading="lazy"
+                            decoding="async"
+                          />
+                          <span>{i + 1}</span>
+                        </div>
+                        <div>
+                          {[
+                            {
+                              icon: ChevronLeft,
+                              title: 'Move earlier',
+                              fn: () => changePart({ pages: move(score.pages, i, i - 1) }),
+                              disabled: !i,
+                            },
+                            {
+                              icon: ChevronRight,
+                              title: 'Move later',
+                              fn: () => changePart({ pages: move(score.pages, i, i + 1) }),
+                              disabled: i === score.pages.length - 1,
+                            },
+                            { icon: RotateCw, title: 'Rotate', fn: () => rotate(i) },
+                            {
+                              icon: Trash2,
+                              title: 'Remove',
+                              fn: () => changePart({ pages: score.pages.filter((v) => v !== s) }),
+                            },
+                          ].map(({ icon: Icon, title, fn, disabled }) => (
+                            <button
+                              type="button"
+                              key={title}
+                              disabled={locked || disabled}
+                              title={title + ' · Page ' + (i + 1)}
+                              aria-label={title + ' page ' + (i + 1)}
+                              onClick={fn}
+                            >
+                              <Icon size={16} />
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                      <div>
-                        {[
-                          {
-                            icon: ChevronLeft,
-                            title: 'Move earlier',
-                            fn: () => changePart({ pages: move(score.pages, i, i - 1) }),
-                            disabled: !i,
-                          },
-                          {
-                            icon: ChevronRight,
-                            title: 'Move later',
-                            fn: () => changePart({ pages: move(score.pages, i, i + 1) }),
-                            disabled: i === score.pages.length - 1,
-                          },
-                          { icon: RotateCw, title: 'Rotate', fn: () => rotate(i) },
-                          {
-                            icon: Trash2,
-                            title: 'Remove',
-                            fn: () => changePart({ pages: score.pages.filter((v) => v !== s) }),
-                          },
-                        ].map(({ icon: Icon, title, fn, disabled }) => (
-                          <button
-                            type="button"
-                            key={title}
-                            disabled={locked || disabled}
-                            title={title + ' · Page ' + (i + 1)}
-                            aria-label={title + ' page ' + (i + 1)}
-                            onClick={fn}
-                          >
-                            <Icon size={16} />
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
             <fieldset disabled={saving} className="edit-fields">
-              <div className="field span">
-                <label htmlFor="band">Bands</label>
-                <div className="band-edit">
-                  {p.bands.map((b) => (
-                    <button
-                      type="button"
-                      key={b}
-                      aria-label={'Remove ' + b}
-                      onClick={() => update({ bands: p.bands.filter((v) => v !== b) })}
-                    >
-                      {b}
-                      <X size={15} />
-                    </button>
-                  ))}
-                  <input
-                    id="band"
-                    value={band}
-                    maxLength={120}
-                    list="bands"
-                    placeholder={p.bands.length ? 'Another band' : 'Choose or type a band name'}
-                    onChange={(e) => setBand(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (['Enter', ','].includes(e.key)) {
-                        e.preventDefault()
-                        addBand()
-                      }
-                    }}
-                  />
-                  {band.trim() && (
-                    <button type="button" onClick={addBand}>
-                      <Plus size={16} />
-                      Add
-                    </button>
-                  )}
-                  <datalist id="bands">
-                    {bands
-                      .filter((v) => !p.bands.includes(v))
-                      .map((b) => (
-                        <option key={b} value={b} />
-                      ))}
-                  </datalist>
-                </div>
-              </div>
-              {(['received', 'lastPlayed'] as const).map((field) => {
-                const title = field === 'received' ? 'Date received' : 'Last played'
-                return (
-                  <div className="field date-field" key={field}>
-                    <label htmlFor={field}>{title}</label>
-                    <div className="date-input">
-                      <input
-                        id={field}
-                        type="date"
-                        min="0001-01-01"
-                        max="9999-12-31"
-                        value={p[field] || ''}
-                        onChange={(e) => update({ [field]: e.target.value || undefined })}
-                      />
-                      {p[field] && (
+              {!resource && (
+                <>
+                  <div className="field span">
+                    <label htmlFor="band">Bands</label>
+                    <div className="band-edit">
+                      {p.bands.map((b) => (
                         <button
                           type="button"
-                          className="icon-btn"
-                          aria-label={'Clear ' + title.toLowerCase()}
-                          onClick={() => update({ [field]: undefined })}
+                          key={b}
+                          aria-label={'Remove ' + b}
+                          onClick={() => update({ bands: p.bands.filter((v) => v !== b) })}
                         >
-                          <X size={16} />
+                          {b}
+                          <X size={15} />
+                        </button>
+                      ))}
+                      <input
+                        id="band"
+                        value={band}
+                        maxLength={120}
+                        list="bands"
+                        placeholder={p.bands.length ? 'Another band' : 'Choose or type a band name'}
+                        onChange={(e) => setBand(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (['Enter', ','].includes(e.key)) {
+                            e.preventDefault()
+                            addBand()
+                          }
+                        }}
+                      />
+                      {band.trim() && (
+                        <button type="button" onClick={addBand}>
+                          <Plus size={16} />
+                          Add
                         </button>
                       )}
+                      <datalist id="bands">
+                        {bands
+                          .filter((v) => !p.bands.includes(v))
+                          .map((b) => (
+                            <option key={b} value={b} />
+                          ))}
+                      </datalist>
                     </div>
                   </div>
-                )
-              })}
+                  {(['received', 'lastPlayed'] as const).map((field) => {
+                    const title = field === 'received' ? 'Date received' : 'Last played'
+                    return (
+                      <div className="field date-field" key={field}>
+                        <label htmlFor={field}>{title}</label>
+                        <div className="date-input">
+                          <input
+                            id={field}
+                            type="date"
+                            min="0001-01-01"
+                            max="9999-12-31"
+                            value={p[field] || ''}
+                            onChange={(e) => update({ [field]: e.target.value || undefined })}
+                          />
+                          {p[field] && (
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              aria-label={'Clear ' + title.toLowerCase()}
+                              onClick={() => update({ [field]: undefined })}
+                            >
+                              <X size={16} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </>
+              )}
               <div className="field span cover-field">
                 Cover image
                 <input
@@ -781,16 +843,20 @@ export default function Editor({
                 onClick={() => setExpand(!expand)}
               >
                 <ChevronDown size={18} />
-                Rehearsal notes
+                {notesLabel}
               </button>
               {expand && (
                 <>
                   <label className="field span">
                     <textarea
-                      aria-label="Rehearsal notes"
+                      aria-label={notesLabel}
                       rows={3}
                       maxLength={8000}
-                      placeholder="Cues, cuts, tempo changes…"
+                      placeholder={
+                        resource
+                          ? 'Page numbers, exercises, practice goals…'
+                          : 'Cues, cuts, tempo changes…'
+                      }
                       value={p.notes}
                       onChange={(e) => update({ notes: e.target.value })}
                     />
@@ -813,7 +879,7 @@ export default function Editor({
               </button>
             )}
             <button className="primary" type="submit" disabled={locked}>
-              {original ? 'Save changes' : 'Save piece'}
+              {original ? 'Save changes' : 'Save ' + itemName}
             </button>
           </div>
         </form>

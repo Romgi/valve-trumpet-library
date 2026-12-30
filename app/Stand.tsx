@@ -24,7 +24,15 @@ export function enterFull() {
   if (document.fullscreenEnabled && !document.fullscreenElement)
     document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
 }
-function Sheet({ src, n }: { src: string; n: number }) {
+function Sheet({
+  src,
+  n,
+  onReady,
+}: {
+  src: string
+  n: number
+  onReady?: (image: HTMLImageElement) => void
+}) {
   const [error, setError] = useState(false)
   const [retry, setRetry] = useState(0)
   return error ? (
@@ -42,9 +50,10 @@ function Sheet({ src, n }: { src: string; n: number }) {
   ) : (
     <img
       key={retry}
-      alt={'Sheet music, page ' + n}
+      alt={'Page ' + n}
       src={imageURL(src)}
       draggable={false}
+      onLoad={onReady && ((e) => onReady(e.currentTarget))}
       onError={() => setError(true)}
     />
   )
@@ -62,11 +71,13 @@ type Show = { pieces: Piece[]; index: number; start: number }
 
 export default function Stand({
   show,
+  resource = false,
   initialPartId,
   close,
   remember,
 }: {
   show: Show
+  resource?: boolean
   initialPartId?: string
   close: () => void
   remember: (id: string, n: number, bookmark: string) => void
@@ -120,8 +131,9 @@ export default function Stand({
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
     close()
   }
-  function jump(n: number) {
+  function jump(n: number, slide = false) {
     const next = Math.min(max, Math.max(n, 0))
+    setAnimate(slide)
     setPage(next)
     const frame = stage.current
     if (!frame) return
@@ -166,8 +178,7 @@ export default function Stand({
         return
       }
     } else if (dir + p >= 0 && dir + p <= max) {
-      setAnimate(true)
-      jump(p + dir)
+      jump(p + dir, true)
       setBars(false)
       return
     }
@@ -175,7 +186,7 @@ export default function Stand({
       choose(index + dir)
       return
     }
-    notify(dir > 0 ? 'End of piece' : 'First page')
+    notify(dir > 0 ? (resource ? 'Last page' : 'End of piece') : 'First page')
     reveal()
   }
   useLayoutEffect(() => {
@@ -216,7 +227,8 @@ export default function Stand({
     const ctrl = new AbortController()
     const next = show.pieces[index + 1]
     const upcoming = next ? partFor(next, selections.get(next.id)).pages.slice(0, 2) : []
-    const queue = [...upcoming, ...(!scroll ? pages.slice(p + 4) : [])]
+    // The nearby pages already mount in the reader. Never prefetch an entire study book.
+    const queue = [...upcoming, ...(!scroll && !resource ? pages.slice(p + 4) : [])]
     async function preload() {
       for (const src of queue) {
         if (ctrl.signal.aborted) break
@@ -231,15 +243,13 @@ export default function Stand({
     }
     preload()
     return () => ctrl.abort()
-  }, [bookmark, scroll])
+  }, [bookmark, scroll, resource])
   useEffect(() => {
     if (!bars) return
     const timer = window.setTimeout(
       () => {
         if (
-          !reader.current?.querySelector(
-            'button:focus-visible,input:focus-visible,select:focus-visible,.read-part select:focus',
-          )
+          !reader.current?.querySelector('button:focus-visible,input:focus-visible,select:focus')
         ) {
           setBars(false)
           setHint(false)
@@ -254,27 +264,10 @@ export default function Stand({
     pref('scroll', scroll ? 'yes' : 'no')
     pref('spread', spread ? 'yes' : 'no')
     const frame = stage.current!
-    const start = p
-    if (!scroll) setPage(start)
+    setPage(from)
     frame.scrollLeft = (frame.scrollWidth - frame.clientWidth) / 2
-    frame.scrollTop = 0
-    if (!scroll || !start) return
-    const top = () => {
-      const tile = frame.querySelector<HTMLElement>('[data-page="' + start + '"]')
-      if (tile) frame.scrollTop = tile.offsetTop
-    }
-    top()
-    const images = Array.from(frame.querySelectorAll('img'))
-    const pending = images.filter((el) => !el.complete)
-    pending.forEach((el) => el.addEventListener('load', top))
-    const cancel = () => pending.forEach((el) => el.removeEventListener('load', top))
-    frame.addEventListener('pointerdown', cancel, { once: true })
-    frame.addEventListener('wheel', cancel, { once: true })
-    return () => {
-      cancel()
-      frame.removeEventListener('pointerdown', cancel)
-      frame.removeEventListener('wheel', cancel)
-    }
+    const tile = scroll && frame.querySelector<HTMLElement>('[data-page="' + from + '"]')
+    frame.scrollTop = tile ? tile.offsetTop : 0
   }, [scroll, two, zoom, bookmark])
   useEffect(() => {
     pref('speed', String(speed))
@@ -331,22 +324,45 @@ export default function Stand({
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
   })
+  // Keep a full-height slot for every page. As each scan loads, preserve the
+  // reader's position relative to the active row, even in mixed-size books.
+  function fitScan(image: HTMLImageElement) {
+    const frame = stage.current
+    const tile = image.parentElement
+    if (!frame || !tile || !image.naturalHeight) return
+    const anchor = frame.querySelector<HTMLElement>('[data-page="' + from + '"]')
+    const before = anchor?.offsetTop
+    const top = frame.scrollTop
+    tile.style.aspectRatio = image.naturalWidth + ' / ' + image.naturalHeight
+    if (anchor && before !== undefined && anchor.offsetTop !== before)
+      frame.scrollTop = top + anchor.offsetTop - before
+  }
   function measure() {
     if (!scroll) return
     const frame = stage.current!
-    let found = 0
-    for (const el of frame.querySelectorAll<HTMLElement>('[data-page]')) {
-      if (el.offsetTop > frame.scrollTop + frame.clientHeight * 0.36) break
-      found = Number(el.dataset.page)
+    const tiles = frame.firstElementChild?.children
+    if (!tiles?.length) return
+    // On a portrait tablet the last spread can be shorter than the viewport.
+    const atEnd =
+      frame.scrollTop > 0 && frame.scrollTop + frame.clientHeight >= frame.scrollHeight - 1
+    const line = atEnd
+      ? frame.scrollHeight
+      : frame.scrollTop + Math.min(frame.clientHeight * 0.36, frame.clientWidth / visible / 2)
+    let low = 0,
+      high = Math.ceil(tiles.length / visible)
+    while (low + 1 < high) {
+      const row = Math.floor((low + high) / 2)
+      if ((tiles[row * visible] as HTMLElement).offsetTop <= line) low = row
+      else high = row
     }
-    setPage(Math.floor(found / visible) * visible)
+    setPage(low * visible)
   }
   return (
     <div
       className="reader"
       ref={reader}
       role="dialog"
-      aria-label="Performance view"
+      aria-label={resource ? 'Resource reader' : 'Performance view'}
       aria-modal="true"
       tabIndex={-1}
       onPointerMove={(e) => {
@@ -389,8 +405,10 @@ export default function Stand({
         {scroll ? (
           <div className="roll" key={bookmark} style={{ width: zoom + '%' }}>
             {pages.map((src, i) => (
-              <div key={src} data-page={i}>
-                <Sheet src={src} n={i + 1} />
+              <div key={i + src} data-page={i}>
+                {i >= from - 2 * visible && i < from + 4 * visible && (
+                  <Sheet src={src} n={i + 1} onReady={fitScan} />
+                )}
               </div>
             ))}
           </div>
@@ -401,7 +419,7 @@ export default function Stand({
               style={{ transform: 'translate3d(-' + p * (100 / visible) + '%,0,0)' }}
             >
               {pages.map((src, i) => (
-                <div key={src} className="paper">
+                <div key={i + src} className="paper">
                   {Math.abs(i - p) <= 3 && <Sheet src={src} n={i + 1} />}
                 </div>
               ))}
@@ -418,7 +436,11 @@ export default function Stand({
           onFocus={() => setHint(false)}
         >
           <div className="read-top">
-            <button onClick={exit} aria-label="Close performance view" title="Back to library">
+            <button
+              onClick={exit}
+              aria-label={resource ? 'Close resource' : 'Close performance view'}
+              title={resource ? 'Back to resources' : 'Back to library'}
+            >
               <X />
             </button>
             <div className="playing">
@@ -478,9 +500,9 @@ export default function Stand({
           {hint && (
             <div className="tip">
               {total === 1 && !playingSet
-                ? 'Tap the music to hide or show controls.'
+                ? 'Tap the page to hide or show controls.'
                 : scroll
-                  ? 'Scroll through the music. Tap to show controls.'
+                  ? 'Scroll through the pages. Tap to show controls.'
                   : 'Tap the edges to turn pages. Tap the center for controls.'}
             </div>
           )}
@@ -546,6 +568,8 @@ export default function Stand({
                     onChange={(e) => {
                       jump(+e.target.value)
                       setAuto(false)
+                      reader.current?.focus({ preventScroll: true })
+                      reveal()
                     }}
                   >
                     {pages.map((_, i) => (

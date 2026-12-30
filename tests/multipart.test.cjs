@@ -370,3 +370,169 @@ test('temporary catalog contention retries and never reports another device', as
     result,
   )
 })
+
+function resource(id, pages) {
+  return {
+    kind: 'resource',
+    id,
+    revision: 0,
+    added: 1000,
+    title: 'Daily technical studies',
+    author: 'A. Player',
+    category: 'Study book',
+    notes: 'Start slowly.',
+    favorite: false,
+    pages,
+    cover: 2,
+  }
+}
+
+test('resources keep their own pages and covers, including after retries, edits and deletion', async (t) => {
+  isolatedLibrary(t)
+  const id = 'study-book'
+  const [one, two, three, cover, replacement] = await Promise.all(
+    Array.from({ length: 5 }, async () => (await ok(upload(id))).key),
+  )
+  const draft = { ...resource(id, [one, two, three]), customCover: { key: cover, position: 28 } }
+  const created = await submitRecord(draft, false)
+  const version = generation
+  assert.deepEqual(created, { ...draft, revision: 1 })
+  assert.deepEqual(await submitRecord(draft, false), created)
+  assert.equal(generation, version)
+  assert.deepEqual(await ok(records.GET()), [...samples, created])
+
+  const score = { ...samples[0], id, pages: [one], revision: created.revision }
+  await status(save(score), 409)
+  await status(save(score, true), 409)
+  const starred = await submitRecord({ ...created, favorite: true }, false, created)
+  const edit = {
+    ...created,
+    category: '  Lip flexibility  ',
+    pages: [three, one],
+    customCover: { key: replacement, position: 52 },
+  }
+  const edited = await submitRecord(edit, false, created)
+  assert.deepEqual(edited, { ...edit, category: 'Lip flexibility', favorite: true, revision: 3 })
+  await assert.rejects(
+    submitRecord({ ...starred, pages: [one, two] }, false, starred),
+    /newer version of this resource/,
+  )
+  await assert.rejects(submitRecord(starred, true), /newer version of this resource/)
+  assert.deepEqual(await ok(records.GET()), [...samples, edited])
+  for (const key of [two, cover]) await status(download(key), 404)
+  for (const key of [one, three, replacement]) await status(download(key), 200)
+  await submitRecord(edited, true)
+  const deleted = generation
+  await submitRecord(edited, true)
+  assert.equal(generation, deleted)
+  await status(save(edited), 409)
+  assert.deepEqual([...store.keys()], [catalog])
+  assert.deepEqual(await ok(records.GET()), samples)
+})
+
+test('resources require valid metadata and owned uploads and allow up to 500 pages', async (t) => {
+  isolatedLibrary(t)
+  const id = 'scale-sheets'
+  const keys = await Promise.all(
+    Array.from({ length: 500 }, async () => (await ok(upload(id))).key),
+  )
+  const other = (await ok(upload('different-book'))).key
+  const draft = { ...resource(id, [keys[0]]), category: 'Scale sheet', author: '' }
+  await status(save(draft, false, false), 403)
+  for (const invalid of [
+    { title: ' ' },
+    { author: 'x'.repeat(201) },
+    { category: ' ' },
+    { category: 'a'.repeat(61) },
+    { pages: [] },
+    { pages: [...keys, keys[0]] },
+    { pages: [other] },
+    { pages: samples[0].pages },
+    { id: samples[0].id, pages: samples[0].pages },
+    { id: 'practice-test', pages: [keys[0].replace(id, 'practice-test')] },
+    { customCover: { key: keys[0], position: 0 } },
+    { customCover: { key: other, position: 50 } },
+  ])
+    await status(save({ ...draft, ...invalid }), 400)
+  assert.deepEqual(await ok(records.GET()), samples)
+  const book = await ok(save({ ...draft, pages: keys }))
+  assert.deepEqual(book.pages, keys)
+  await ok(save(book, true))
+  await status(download(other), 200)
+  assert.deepEqual([...store.keys()].sort(), [catalog, 'music/' + other].sort())
+})
+
+test('a resource retry cannot restore pages or covers removed after an interrupted save', async (t) => {
+  isolatedLibrary(t)
+  const id = 'warm-up'
+  const key = async () => (await ok(upload(id))).key
+  const first = await ok(save(resource(id, [await key()])))
+  const extra = await key()
+  const cover = { key: await key(), position: 50 }
+  const draft = { ...first, pages: [...first.pages, extra], customCover: cover }
+  const saved = await ok(save(draft))
+  const current = await ok(save({ ...first, revision: saved.revision }))
+  for (const key of [extra, cover.key]) await status(download(key), 404)
+  for (const stale of [
+    { ...first, pages: draft.pages },
+    { ...first, customCover: cover },
+  ])
+    await assert.rejects(submitRecord(stale, false, first), /newer version of this resource/)
+  const updated = await submitRecord({ ...first, notes: 'Rest between sets.' }, false, first)
+  assert.deepEqual(updated, {
+    ...current,
+    notes: 'Rest between sets.',
+    revision: current.revision + 1,
+  })
+})
+
+test('resource browsing remembers position, custom categories, notes, and pins', () => {
+  const { asScore, asResource, categories, findResources, lastPage } = load(
+    path.join(root, 'app/resources'),
+  )
+  const book = {
+    kind: 'resource',
+    title: 'Daily Flexibility',
+    author: 'M. Rivera',
+    category: 'Lip slurs',
+    id: 'daily',
+    revision: 1,
+    added: 1,
+    cover: 2,
+    customCover: undefined,
+    pages: ['a', 'b', 'c'],
+    notes: 'Smooth transitions',
+    favorite: false,
+  }
+  const sheet = {
+    ...book,
+    title: 'All keys',
+    category: 'Scale sheet',
+    id: 'keys',
+    added: 2,
+    author: '',
+    pages: ['d'],
+    notes: 'Études in major keys',
+  }
+  const books = [book, sheet]
+  const recent = { daily: { page: 1, time: 50 } }
+  assert.deepEqual(asResource(asScore(book)), book)
+  assert.deepEqual(categories([...books, { ...book, category: 'lip slurs' }]), [
+    'Lip slurs',
+    'Scale sheet',
+  ])
+  assert.ok(categories(books, true).includes('Study book'))
+  assert.ok(categories(books, true).includes('Lip slurs'))
+  assert.deepEqual(findResources(books, 'smooth rivera', 'Lip slurs', 'new', recent), [book])
+  assert.deepEqual(findResources(books, 'Etudes', 'Scale sheet', 'new', recent), [sheet])
+  assert.deepEqual(findResources(books, '', 'Scale sheet', 'used', recent), [sheet])
+  for (const sort of ['used', 'pages', 'author'])
+    assert.deepEqual(findResources(books, '', '', sort, recent), books)
+  for (const sort of ['title', 'new'])
+    assert.deepEqual(findResources(books, '', '', sort, recent), [sheet, book])
+  const pinned = { ...book, favorite: true }
+  assert.deepEqual(findResources([sheet, pinned], '', '', 'new', recent), [pinned, sheet])
+  assert.equal(lastPage(book, recent), 1)
+  assert.equal(lastPage(sheet, recent), 0)
+  assert.equal(lastPage({ ...book, pages: ['a'] }, recent), 0)
+})

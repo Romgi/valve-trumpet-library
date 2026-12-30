@@ -533,9 +533,6 @@
 .uploaded {
   margin-top: -12px;
 }
-.thumbnails[hidden] {
-  display: none;
-}
 .date-input {
   display: flex;
   align-items: center;
@@ -757,7 +754,8 @@
   flex: 1;
   min-width: 0;
 }
-.part-fields .part-picker {
+.part-fields .part-picker,
+.field .part-picker {
   flex-shrink: 0;
 }
 .part-fields .icon-btn {

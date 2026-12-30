@@ -47,6 +47,7 @@ import {
   type Piece,
   type ScorePart,
   type RecordItem,
+  type Resource,
   type Setlist,
 } from './music'
 import Stand, { enterFull } from './Stand'
@@ -58,6 +59,8 @@ import { Cover } from './Print'
 import { downloadPDF } from './media'
 import { indexParts } from './parts'
 import { submitRecord } from './changes'
+import ResourceShelf from './ResourceShelf'
+import { asScore, asResource, categories, lastPage, type ReadingHistory } from './resources'
 
 const sorts = [
   ['new', 'Recently added'],
@@ -73,11 +76,13 @@ const sorts = [
   ['part', 'Instrument part'],
   ['pages', 'Most pages'],
 ]
-const pages = ['Library', 'Favorites', 'Setlists'] as const
+const pages = ['Library', 'Favorites', 'Setlists', 'Resources'] as const
 type Tab = (typeof pages)[number]
 type Panel =
   | { type: 'none' | 'account' | 'metro' | 'clear' | 'help' }
   | { type: 'piece'; p?: Piece; partId?: string }
+  | { type: 'resource'; original?: Resource }
+  | { type: 'resource-details'; id: string }
   | { type: 'set'; s?: Setlist; p?: Piece }
   | { type: 'details'; id: string; partId: string }
   | { type: 'add'; p: Piece }
@@ -132,17 +137,20 @@ export default function Library({
   initial,
   name,
   initials,
+  startInResources = false,
 }: {
   initial: RecordItem[]
   name: string
   initials: string
+  startInResources?: boolean
 }) {
   const [data, setData] = useState(initial)
-  const [tab, setTab] = useState<Tab>('Library')
+  const [tab, setTab] = useState<Tab>(startInResources ? 'Resources' : 'Library')
   const [search, setSearch] = useState('')
   const [field, setField] = useState('All')
   const [composer, setComposer] = useState('')
   const [band, setBand] = useState('')
+  const [category, setCategory] = useState('')
   const [part, setPart] = useState('')
   const [onlyMine, setOnlyMine] = useState(false)
   const [sort, setSort] = useState('new')
@@ -153,12 +161,13 @@ export default function Library({
   const [busy, setBusy] = useState(false)
   const running = useRef(false)
   const [err, setErr] = useState('')
-  const [recent, setRecent] = useState<Record<string, { page: number; time: number }>>({})
+  const [recent, setRecent] = useState<ReadingHistory>({})
   const [show, setShow] = useState<{
     pieces: Piece[]
     index: number
     start: number
     initialPartId?: string
+    resource?: boolean
   } | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const filterBox = useRef<HTMLDivElement>(null)
@@ -177,6 +186,7 @@ export default function Library({
   function reset() {
     setSearch('')
     setBand('')
+    setCategory('')
     setPart('')
     setOnlyMine(false)
     setField('All')
@@ -186,9 +196,20 @@ export default function Library({
   function navigate(next: Tab) {
     reset()
     setTab(next)
+    if ((next === 'Resources') !== (tab === 'Resources')) {
+      const url = new URL(window.location.href)
+      if (next === 'Resources') url.searchParams.set('view', 'resources')
+      else url.searchParams.delete('view')
+      window.history.replaceState(null, '', url)
+    }
     window.scrollTo(0, 0)
   }
   const pieces = data.filter((v): v is Piece => v.kind === 'piece')
+  const resources = data.filter((v): v is Resource => v.kind === 'resource')
+  const resource =
+    panel.type === 'resource-details' ? resources.find((r) => r.id === panel.id) : undefined
+  const resumeAt = resource ? lastPage(resource, recent) : 0
+  const inResources = tab === 'Resources'
   const dateField = sort.startsWith('received')
     ? 'received'
     : sort.startsWith('lastPlayed')
@@ -216,7 +237,7 @@ export default function Library({
   )
   const selectedPart = parts.choices.get(part)
   const searchWords = normalize(search).split(/\s+/)
-  const results = pieces
+  const results = (inResources ? [] : pieces)
     .flatMap((p) => {
       if (tab === 'Favorites' && !p.favorite) return []
       if (band && (band === '__none' ? p.bands.length !== 0 : !p.bands.includes(band))) return []
@@ -348,14 +369,22 @@ export default function Library({
     enterFull()
     setShow({ pieces: sequence, index, start, initialPartId })
   }
+  function readResource(r: Resource, start = lastPage(r, recent)) {
+    close()
+    say('')
+    enterFull()
+    setShow({ pieces: [asScore(r)], index: 0, start, resource: true })
+  }
   async function store(item: RecordItem, del = false) {
     // Editors retain the snapshot they opened with, even if a newer save arrives.
     const base =
       panel.type === 'piece'
         ? panel.p
-        : panel.type === 'set'
-          ? panel.s
-          : data.find((v) => v.id === item.id)
+        : panel.type === 'resource'
+          ? panel.original
+          : panel.type === 'set'
+            ? panel.s
+            : data.find((v) => v.id === item.id)
     try {
       const saved = await submitRecord(item, del, base)
       setData((prev) => [...prev.filter((v) => v.id !== item.id), ...(del ? [] : [saved])])
@@ -389,7 +418,8 @@ export default function Library({
     })
   }
   function add() {
-    if (tab === 'Setlists' && pieces.length) pop({ type: 'set' })
+    if (inResources) pop({ type: 'resource' })
+    else if (tab === 'Setlists' && pieces.length) pop({ type: 'set' })
     else pop({ type: 'piece' })
   }
   function contents(s: Setlist) {
@@ -401,13 +431,33 @@ export default function Library({
     details && panel.type === 'details' ? partFor(details, panel.partId) : undefined
   const last = details && detailPart ? recent[partBookmark(details, detailPart)]?.page || 0 : 0
   const multiple = !!details?.additionalParts?.length
-  const none = tab === 'Setlists' ? !lists.length : !results.length
+  const none = !inResources && (tab === 'Setlists' ? !lists.length : !results.length)
   const deleteItem = panel.type === 'delete' ? panel.item : undefined
   const filterOptions = [
     ['', 'All bands'],
     ...bands.map((b) => [b, b]),
     ...(pieces.some((p) => !p.bands.length) ? [['__none', 'No band']] : []),
   ]
+  const views = (
+    <div className="switch views">
+      <button
+        title="Grid view"
+        aria-label="Grid view"
+        aria-pressed={grid}
+        onClick={() => layout(true)}
+      >
+        <LayoutGrid size={19} />
+      </button>
+      <button
+        title="List view"
+        aria-label="List view"
+        aria-pressed={!grid}
+        onClick={() => layout(false)}
+      >
+        <List size={21} />
+      </button>
+    </div>
+  )
   return (
     <>
       <div inert={!!show} className="library">
@@ -461,10 +511,38 @@ export default function Library({
             <h1>{tab === 'Library' ? 'Music library' : tab}</h1>
             <button className="primary add-piece" onClick={add}>
               <Plus size={21} />
-              {tab === 'Setlists' && pieces.length ? 'New setlist' : 'Add piece'}
+              {inResources
+                ? 'Add resource'
+                : tab === 'Setlists' && pieces.length
+                  ? 'New setlist'
+                  : 'Add piece'}
             </button>
           </div>
-          {tab !== 'Setlists' && (
+          {inResources && (
+            <ResourceShelf
+              resources={resources}
+              recent={recent}
+              search={search}
+              changeSearch={setSearch}
+              searchRef={searchRef}
+              category={category}
+              changeCategory={setCategory}
+              reset={reset}
+              grid={grid}
+              views={views}
+              busy={busy}
+              add={add}
+              open={readResource}
+              details={(r) => pop({ type: 'resource-details', id: r.id })}
+              pin={(r) =>
+                run(async () => {
+                  await store({ ...r, favorite: !r.favorite })
+                  toast(r.favorite ? 'Resource unpinned' : 'Pinned to the top of Resources')
+                })
+              }
+            />
+          )}
+          {!inResources && tab !== 'Setlists' && (
             <>
               <div className="toolbar">
                 <div className="search" ref={filterBox}>
@@ -595,24 +673,7 @@ export default function Library({
                   }}
                   options={sorts}
                 />
-                <div className="switch views">
-                  <button
-                    title="Grid view"
-                    aria-label="Grid view"
-                    aria-pressed={grid}
-                    onClick={() => layout(true)}
-                  >
-                    <LayoutGrid size={19} />
-                  </button>
-                  <button
-                    title="List view"
-                    aria-label="List view"
-                    aria-pressed={!grid}
-                    onClick={() => layout(false)}
-                  >
-                    <List size={21} />
-                  </button>
-                </div>
+                {views}
               </div>
               {filtered && (
                 <div className="result-bar">
@@ -865,6 +926,25 @@ export default function Library({
           nextCover={pieces.length % 16}
         />
       )}
+      {panel.type === 'resource' && (
+        <Editor
+          resource
+          original={panel.original && asScore(panel.original)}
+          bands={[]}
+          composers={Array.from(new Set(resources.map((r) => r.author).filter(Boolean))).sort(
+            compareStrings,
+          )}
+          parts={categories(resources, true)}
+          nextCover={(resources.length + 2) % 16}
+          close={close}
+          save={async (draft) => {
+            await store(asResource(draft))
+            navigate('Resources')
+            close()
+            toast(panel.original ? 'Changes saved' : 'Resource added')
+          }}
+        />
+      )}
       {panel.type === 'set' && (
         <SetEditor
           original={panel.s}
@@ -918,6 +998,11 @@ export default function Library({
               Tap the page count to jump. Use a piece’s options to resume your last page on this
               device. In a setlist, turning past the end opens the next piece.
             </p>
+            <h3>Practice with resources</h3>
+            <p>
+              Add a book, scale sheet or exercise in Resources. Choose a category or type your own.
+              Tap a cover to resume on this device. Open its options to start from page 1.
+            </p>
             <h3>Before a performance</h3>
             <p>
               Open the music while connected. The reader asks supported devices to stay awake. For a
@@ -946,9 +1031,60 @@ export default function Library({
             )}
           </div>
           <p className="caption">
-            Your music and setlists are stored in your private Vercel project. Reading preferences
-            and the last page you opened stay on this device.
+            Your music, resources and setlists are stored in your private Vercel project. Reading
+            preferences and the last page you opened stay on this device.
           </p>
+        </Modal>
+      )}
+      {resource && (
+        <Modal title="Resource details" close={close} busy={busy}>
+          <div className="identity piece-summary">
+            <Cover piece={asScore(resource)} />
+            <div>
+              <h3>{resource.title}</h3>
+              {resource.author && <p>{resource.author}</p>}
+              <small>
+                {resource.category} · {plural(resource.pages.length, 'page')}
+              </small>
+            </div>
+          </div>
+          {resource.notes && <p className="notes">{resource.notes}</p>}
+          <button className="primary full" disabled={busy} onClick={() => readResource(resource)}>
+            <BookOpen size={19} />
+            {resumeAt ? 'Resume on page ' + (resumeAt + 1) : 'Open resource'}
+          </button>
+          <div className="action-list">
+            {resumeAt > 0 && (
+              <button disabled={busy} onClick={() => readResource(resource, 0)}>
+                <BookOpen /> Start from page 1
+              </button>
+            )}
+            <button disabled={busy} onClick={() => pop({ type: 'resource', original: resource })}>
+              <Pencil />
+              Edit resource
+            </button>
+            <button
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await downloadPDF(resource.title, resource.pages.map(imageURL))
+                  close()
+                })
+              }
+            >
+              <Download />
+              {busy ? 'Working…' : 'Download PDF'}
+            </button>
+            <button
+              className="red"
+              disabled={busy}
+              onClick={() => pop({ type: 'delete', item: resource })}
+            >
+              <Trash2 />
+              Delete resource
+            </button>
+          </div>
+          {err && <p role="alert">{err}</p>}
         </Modal>
       )}
       {details && detailPart && (
@@ -1099,7 +1235,9 @@ export default function Library({
             deleteItem
               ? deleteItem.kind === 'set'
                 ? 'Delete setlist?'
-                : 'Delete piece?'
+                : deleteItem.kind === 'resource'
+                  ? 'Delete resource?'
+                  : 'Delete piece?'
               : 'Remove examples?'
           }
           close={close}
@@ -1109,9 +1247,13 @@ export default function Library({
             {deleteItem
               ? deleteItem.kind === 'set'
                 ? 'Delete “' + deleteItem.title + '”? All of its pieces will stay in the library.'
-                : '“' +
-                  deleteItem.title +
-                  '” and all its parts and pages will be removed from your library and setlists. This can’t be undone.'
+                : deleteItem.kind === 'resource'
+                  ? 'Delete “' +
+                    deleteItem.title +
+                    '” and all its pages from Resources? This can’t be undone.'
+                  : '“' +
+                    deleteItem.title +
+                    '” and all its parts and pages will be removed from your library and setlists. This can’t be undone.'
               : 'Remove all ' +
                 practice.length +
                 ' practice arrangements, including any changes you made to them? Pieces you created will stay in your library.'}
@@ -1141,6 +1283,7 @@ export default function Library({
       {show && (
         <Stand
           show={show}
+          resource={show.resource}
           initialPartId={show.initialPartId}
           close={() => setShow(null)}
           remember={remember}

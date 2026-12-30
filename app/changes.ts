@@ -1,11 +1,13 @@
 import {
   assignedPart,
+  fileKeys,
   partsOf,
   withParts,
   RecordConflict,
   request,
   type Piece,
   type RecordItem,
+  type Resource,
 } from './music'
 
 // Compare the values sent over the wire, ignoring object key order and absent optional fields.
@@ -44,12 +46,6 @@ function normalized(p: Piece) {
   return withParts(p, partsOf(p), assignedPart(p).id)
 }
 
-function fileKeys(p: Piece) {
-  const keys = partsOf(p).flatMap((part) => part.pages)
-  if (p.customCover) keys.push(p.customCover.key)
-  return keys
-}
-
 export function mergeEdit(base: RecordItem, draft: RecordItem, current: RecordItem) {
   if (
     base.id !== draft.id ||
@@ -60,21 +56,32 @@ export function mergeEdit(base: RecordItem, draft: RecordItem, current: RecordIt
     return null
   if (base.kind === 'set' && draft.kind === 'set' && current.kind === 'set')
     return mergeGroups(base, draft, current, [['title'], ['items']])
-  if (base.kind !== 'piece' || draft.kind !== 'piece' || current.kind !== 'piece') return null
-  if (base.additionalParts?.length && !draft.additionalParts) return null
-  // Always keep pages, part identities and assignment together. A stale edit must never
-  // restore a deleted image or pair an assignment with the wrong set of parts.
-  const merged = mergeGroups(normalized(base), normalized(draft), normalized(current), [
-    ['title'],
-    ['composer'],
-    ['bands'],
-    ['notes'],
-    ['favorite'],
-    ['received'],
-    ['lastPlayed'],
-    ['cover', 'customCover'],
-    ['part', 'pages', 'partId', 'additionalParts', 'assignedPartId'],
-  ])
+  let merged: Piece | Resource | null
+  if (base.kind === 'resource' && draft.kind === 'resource' && current.kind === 'resource') {
+    merged = mergeGroups(base, draft, current, [
+      ['title'],
+      ['author'],
+      ['category'],
+      ['notes'],
+      ['favorite'],
+      ['cover', 'customCover'],
+      ['pages'],
+    ])
+  } else if (base.kind === 'piece' && draft.kind === 'piece' && current.kind === 'piece') {
+    if (base.additionalParts?.length && !draft.additionalParts) return null
+    // Always keep pages, part identities and assignment together.
+    merged = mergeGroups(normalized(base), normalized(draft), normalized(current), [
+      ['title'],
+      ['composer'],
+      ['bands'],
+      ['notes'],
+      ['favorite'],
+      ['received'],
+      ['lastPlayed'],
+      ['cover', 'customCover'],
+      ['part', 'pages', 'partId', 'additionalParts', 'assignedPartId'],
+    ])
+  } else return null
   // A lost acknowledgement followed by removal can leave the original draft
   // pointing at a deleted upload. Don't reintroduce files across a gap in history.
   if (merged && current.revision > base.revision + 1) {
