@@ -13,16 +13,42 @@ import {
   ChevronDown,
   ImagePlus,
   Palette,
+  UserRoundCheck,
+  UserRound,
 } from 'lucide-react'
-import { type Piece, normalize, move, imageURL, request } from './music'
+import {
+  type Piece,
+  type ScorePart,
+  partsOf,
+  assignedPart,
+  partFor,
+  withParts,
+  normalize,
+  move,
+  imageURL,
+  plural,
+  request,
+} from './music'
 import { Modal, errorText } from './Common'
 import { importFile, rotatePage } from './media'
 import { Print, Cover } from './Print'
 import { coverPhoto } from './cover'
-import { partPresets } from './parts'
+import { partKey, partLabel, partPresets } from './parts'
+
+// Suggest the next available seat in the current section, leaving custom names editable.
+function suggestName(current: string, scores: ScorePart[]) {
+  const used = new Set(scores.map((s) => partKey(s.part)))
+  const name = partLabel(current) || 'Trumpet'
+  const match = name.match(/^(.+?)\s+(\d{1,3})$/)
+  const section = (match?.[1] ?? name).slice(0, 114).trim()
+  let n = match ? Number(match[2]) + 1 : 1
+  while (used.has(partKey(section + ' ' + n))) n++
+  return section + ' ' + n
+}
 
 export default function Editor({
   original,
+  initialPartId,
   close,
   save,
   bands,
@@ -31,6 +57,7 @@ export default function Editor({
   nextCover,
 }: {
   original?: Piece
+  initialPartId?: string
   close: () => void
   save: (p: Piece) => Promise<void>
   bands: string[]
@@ -55,6 +82,15 @@ export default function Editor({
         revision: 0,
       },
   )
+  const [scores, setScores] = useState(() => partsOf(p))
+  const [mine, setMine] = useState(() => assignedPart(p).id)
+  const [editing, setEditing] = useState(() => partFor(p, initialPartId).id)
+  const score = scores.find((s) => s.id === editing)!
+  const multiple = scores.length > 1
+  const otherNames = new Set(scores.filter((s) => s.id !== editing).map((s) => partKey(s.part)))
+  const [removing, setRemoving] = useState(false)
+  const currentButton = useRef<HTMLButtonElement>(null)
+  const partField = useRef<HTMLInputElement>(null)
   const [band, setBand] = useState('')
   const picker = useRef<HTMLInputElement>(null)
   const coverPicker = useRef<HTMLInputElement>(null)
@@ -75,8 +111,38 @@ export default function Editor({
     dirty(true)
     set((prev) => ({ ...prev, ...diff }))
   }
+  function changePart(diff: Partial<Pick<ScorePart, 'part' | 'pages'>>) {
+    dirty(true)
+    setError('')
+    setScores((prev) => prev.map((s) => (s.id === editing ? { ...s, ...diff } : s)))
+  }
+  function selectPart(id: string) {
+    setEditing(id)
+    setShowPages(true)
+    setError('')
+  }
+  function addPart() {
+    const next = { id: crypto.randomUUID(), part: suggestName(score.part, scores), pages: [] }
+    setScores([...scores, next])
+    selectPart(next.id)
+    dirty(true)
+  }
+  function removePart() {
+    const remaining = scores.filter((s) => s.id !== editing)
+    const assigned = mine === editing ? remaining[0].id : mine
+    setScores(remaining)
+    setMine(assigned)
+    selectPart(assigned)
+    setRemoving(false)
+    dirty(true)
+  }
+  useEffect(() => {
+    currentButton.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [editing])
   function cancel() {
     if (saving) return
+    if (removing) return setRemoving(false)
+    if (discard) return setDiscard(false)
     if (changed || task || band) {
       setDiscard(true)
       return
@@ -92,6 +158,17 @@ export default function Editor({
       refs.forEach((_, url) => URL.revokeObjectURL(url))
     }
   }, [])
+  // Release temporary scans as parts are removed or pages replaced, including large PDFs.
+  useEffect(() => {
+    if (task) return
+    const used = new Set([...scores.flatMap((s) => s.pages), p.customCover?.key])
+    for (const url of blobs.current.keys()) {
+      if (used.has(url)) continue
+      URL.revokeObjectURL(url)
+      blobs.current.delete(url)
+      keys.current.delete(url)
+    }
+  }, [task, scores, p.customCover])
   function local(blob: Blob) {
     const url = URL.createObjectURL(blob)
     blobs.current.set(url, blob)
@@ -124,10 +201,10 @@ export default function Editor({
         await importFile(
           f,
           (blob) => {
-            if (p.pages.length + added.length >= 500)
-              throw Error('This piece can hold up to 500 pages. Try a smaller group of files.')
+            if (score.pages.length + added.length >= 500)
+              throw Error('Each part can hold up to 500 pages. Try a smaller group of files.')
             added.push(local(blob))
-            setTask('Reading page ' + (p.pages.length + added.length) + '…')
+            setTask('Reading page ' + (score.pages.length + added.length) + '…')
           },
           signal,
         )
@@ -139,14 +216,13 @@ export default function Editor({
         .slice(0, 220)
       if (!signal.aborted) {
         setShowPages(true)
+        changePart({ pages: [...score.pages, ...added] })
         set((prev) => ({
           ...prev,
-          pages: [...prev.pages, ...added],
           title:
             prev.title ||
             (/^(img|scan|image|untitled|dsc|photo|screenshot|page)[-\d_ ]/i.test(name) ? '' : name),
         }))
-        dirty(true)
       }
     } catch (e) {
       for (const url of added) {
@@ -162,9 +238,9 @@ export default function Editor({
     setTask('Rotating page…')
     setError('')
     try {
-      const blob = await rotatePage(imageURL(p.pages[i]))
+      const blob = await rotatePage(imageURL(score.pages[i]))
       if (!abort.current.signal.aborted)
-        update({ pages: p.pages.map((v, j) => (i === j ? local(blob) : v)) })
+        changePart({ pages: score.pages.map((v, j) => (i === j ? local(blob) : v)) })
     } catch (e) {
       setError(errorText(e))
     } finally {
@@ -205,20 +281,44 @@ export default function Editor({
     e.preventDefault()
     if (task || saving) return
     if (!p.title.trim()) return setError('Give the piece a title.')
-    if (!p.pages.length) return setError('Add at least one PDF or photo of your music.')
+    const names = new Set<string>()
+    for (const [i, s] of scores.entries()) {
+      const name = partKey(s.part)
+      if ((multiple && !name) || names.has(name)) {
+        selectPart(s.id)
+        partField.current?.focus()
+        return setError(
+          !name
+            ? 'Give part ' + (i + 1) + ' a name so you can tell the parts apart.'
+            : 'This part is already listed. Choose a different name or combine the pages.',
+        )
+      }
+      names.add(name)
+      if (!s.pages.length) {
+        selectPart(s.id)
+        partField.current?.scrollIntoView({ block: 'center' })
+        return setError('Add a PDF or photo for ' + (s.part.trim() || 'this part') + '.')
+      }
+    }
     setSaving(true)
     setError('')
     try {
-      const pages = []
-      for (const [i, page] of p.pages.entries()) {
-        pages.push(await uploadImage(page, 'Uploading page ' + (i + 1) + ' of ' + p.pages.length + '…'))
+      const uploaded: ScorePart[] = []
+      const total = scores.reduce((n, s) => n + s.pages.length, 0)
+      let count = 0
+      for (const s of scores) {
+        const pages = []
+        for (const page of s.pages) {
+          pages.push(await uploadImage(page, 'Uploading page ' + ++count + ' of ' + total + '…'))
+        }
+        uploaded.push({ ...s, part: s.part.trim(), pages })
       }
       const customCover = p.customCover && {
         ...p.customCover,
         key: await uploadImage(p.customCover.key, 'Uploading cover…'),
       }
       setTask('Saving piece…')
-      await save({ ...p, pages, customCover, bands: appliedBands() })
+      await save(withParts({ ...p, customCover, bands: appliedBands() }, uploaded, mine))
     } catch (e) {
       setError(errorText(e))
       setSaving(false)
@@ -241,117 +341,34 @@ export default function Editor({
             </button>
           </div>
         </div>
+      ) : removing ? (
+        <div className="discard">
+          <h3>Remove {score.part.trim() || 'this part'}?</h3>
+          <p>
+            {score.pages.length
+              ? 'Saving this piece will remove this part and its ' +
+                plural(score.pages.length, 'page') +
+                '.'
+              : 'The other parts and their pages will stay in this piece.'}
+            {mine === editing &&
+              ' Your part will switch to ' +
+                (scores.find((s) => s.id !== editing)?.part.trim() || 'the first remaining part') +
+                '.'}
+          </p>
+          <div className="row-end">
+            <button className="secondary" onClick={() => setRemoving(false)}>
+              Keep part
+            </button>
+            <button className="danger" onClick={removePart}>
+              Remove part
+            </button>
+          </div>
+        </div>
       ) : (
         <form onSubmit={submit}>
           <div className="editor-body">
-            <input
-              ref={picker}
-              type="file"
-              aria-label="Upload sheet music"
-              multiple
-              hidden
-              accept="application/pdf,.pdf,image/*"
-              onChange={(e) => {
-                append(Array.from(e.currentTarget.files || []))
-                e.currentTarget.value = ''
-              }}
-            />
-            <button
-              type="button"
-              disabled={locked}
-              className={'drop' + (drag ? ' dragging' : '') + (p.pages.length ? ' compact' : '')}
-              onClick={() => picker.current?.click()}
-              onDragOver={(e) => {
-                e.preventDefault()
-                setDrag(true)
-              }}
-              onDragLeave={() => setDrag(false)}
-              onDrop={(e) => {
-                e.preventDefault()
-                setDrag(false)
-                append(Array.from(e.dataTransfer.files))
-              }}
-            >
-              {p.pages.length ? <Plus /> : <UploadCloud size={26} />}
-              <strong>{p.pages.length ? 'Add more pages' : 'Choose PDFs or images'}</strong>
-              {!p.pages.length && <span>Drop files here or select multiple photos for one piece.</span>}
-            </button>
-            {p.pages.length > 0 && (
-              <div className="uploaded">
-                <button
-                  type="button"
-                  className="more-fields"
-                  aria-expanded={showPages}
-                  onClick={() => setShowPages(!showPages)}
-                >
-                  <ChevronDown size={18} />
-                  {showPages ? 'Hide pages' : 'Manage pages'} ({p.pages.length})
-                </button>
-                <div className="thumbnails" hidden={!showPages}>
-                  {p.pages.map((s, i) => (
-                    <div
-                      className="thumb"
-                      key={s}
-                      draggable={!locked}
-                      onDragOver={(e) => e.preventDefault()}
-                      onDragStart={(e) => e.dataTransfer.setData('application/x-valve', String(i))}
-                      onDrop={(e) => {
-                        const num = e.dataTransfer.getData('application/x-valve')
-                        if (num !== '' && !locked) {
-                          e.preventDefault()
-                          update({ pages: move(p.pages, +num, i) })
-                        }
-                      }}
-                    >
-                      <div className="thumb-image">
-                        <img
-                          draggable={false}
-                          src={imageURL(s)}
-                          alt={'Page ' + (i + 1)}
-                          loading="lazy"
-                        />
-                        <span>{i + 1}</span>
-                      </div>
-                      <div>
-                        {[
-                          {
-                            icon: ChevronLeft,
-                            title: 'Move earlier',
-                            fn: () => update({ pages: move(p.pages, i, i - 1) }),
-                            disabled: !i,
-                          },
-                          {
-                            icon: ChevronRight,
-                            title: 'Move later',
-                            fn: () => update({ pages: move(p.pages, i, i + 1) }),
-                            disabled: i === p.pages.length - 1,
-                          },
-                          { icon: RotateCw, title: 'Rotate', fn: () => rotate(i) },
-                          {
-                            icon: Trash2,
-                            title: 'Remove',
-                            fn: () => update({ pages: p.pages.filter((v) => v !== s) }),
-                          },
-                        ].map(({ icon: Icon, title, fn, disabled }) => (
-                          <button
-                            type="button"
-                            key={title}
-                            disabled={locked || disabled}
-                            title={title + ' · Page ' + (i + 1)}
-                            aria-label={title + ' page ' + (i + 1)}
-                            onClick={fn}
-                          >
-                            <Icon size={16} />
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
             <fieldset disabled={saving} className="edit-fields">
-              <label className="field span">
+              <label className="field">
                 Piece title
                 <input
                   type="text"
@@ -377,31 +394,207 @@ export default function Editor({
                   <option key={c} value={c} />
                 ))}
               </datalist>
-              <div className="field">
-                <label htmlFor="part">Instrument part</label>
+            </fieldset>
+            <section className="part-editor" aria-label="Instrument parts">
+              <div className="part-heading">
+                <h3>{multiple ? 'Instrument parts' : 'Instrument part'}</h3>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={locked || scores.length >= 100}
+                  onClick={addPart}
+                >
+                  <Plus size={17} /> Add part
+                </button>
+              </div>
+              {multiple && (
+                <div className="part-list" role="group" aria-label="Select part to edit">
+                  {scores.map((s, i) => (
+                    <button
+                      type="button"
+                      key={s.id}
+                      ref={editing === s.id ? currentButton : null}
+                      aria-pressed={editing === s.id}
+                      disabled={locked}
+                      onClick={() => selectPart(s.id)}
+                    >
+                      <strong>{s.part.trim() || 'Part ' + (i + 1)}</strong>
+                      <small>
+                        {s.id === mine && 'My part · '}
+                        {plural(s.pages.length, 'page')}
+                      </small>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <fieldset disabled={locked} className="part-fields">
                 <div className="part-input">
                   <input
-                    id="part"
+                    ref={partField}
+                    aria-label="Instrument part"
                     maxLength={120}
                     placeholder="Choose or type a part"
-                    value={p.part}
-                    onChange={(e) => update({ part: e.target.value })}
+                    value={score.part}
+                    onChange={(e) => changePart({ part: e.target.value })}
                   />
                   <label className="part-picker" title="Choose an instrument part">
                     <ChevronDown size={17} />
                     <select
                       aria-label="Choose an instrument part"
-                      value={p.part}
-                      onChange={(e) => update({ part: e.target.value })}
+                      value={score.part}
+                      onChange={(e) => changePart({ part: e.target.value })}
                     >
-                      <option value="">No part</option>
-                      {[...new Set([...partPresets, ...parts, p.part])].filter(Boolean).map((v) => (
-                        <option key={v} value={v}>{v}</option>
-                      ))}
+                      <option value="">{multiple ? 'Custom name' : 'No part'}</option>
+                      {[...new Set([...partPresets, ...parts, score.part])]
+                        .filter(Boolean)
+                        .map((v) => (
+                          <option key={v} value={v} disabled={otherNames.has(partKey(v))}>
+                            {v}
+                          </option>
+                        ))}
                     </select>
                   </label>
                 </div>
+                {mine === editing ? (
+                  <span className="mine-part">
+                    <UserRoundCheck size={18} /> My part
+                  </span>
+                ) : (
+                  <button
+                    className="plain"
+                    type="button"
+                    onClick={() => {
+                      setMine(editing)
+                      dirty(true)
+                    }}
+                  >
+                    <UserRound size={18} /> Set as my part
+                  </button>
+                )}
+                {multiple && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="Remove part"
+                    title="Remove part"
+                    onClick={() => setRemoving(true)}
+                  >
+                    <Trash2 size={18} />
+                  </button>
+                )}
+              </fieldset>
+            </section>
+            <input
+              ref={picker}
+              type="file"
+              aria-label="Upload sheet music"
+              multiple
+              hidden
+              accept="application/pdf,.pdf,image/*"
+              onChange={(e) => {
+                append(Array.from(e.currentTarget.files || []))
+                e.currentTarget.value = ''
+              }}
+            />
+            <button
+              type="button"
+              disabled={locked}
+              className={
+                'drop' + (drag ? ' dragging' : '') + (score.pages.length ? ' compact' : '')
+              }
+              onClick={() => picker.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault()
+                setDrag(true)
+              }}
+              onDragLeave={() => setDrag(false)}
+              onDrop={(e) => {
+                e.preventDefault()
+                setDrag(false)
+                append(Array.from(e.dataTransfer.files))
+              }}
+            >
+              {score.pages.length ? <Plus /> : <UploadCloud size={26} />}
+              <strong>{score.pages.length ? 'Add more pages' : 'Choose PDFs or images'}</strong>
+              {!score.pages.length && (
+                <span>Drop files here or select multiple photos for this part.</span>
+              )}
+            </button>
+            {score.pages.length > 0 && (
+              <div className="uploaded" key={score.id}>
+                <button
+                  type="button"
+                  className="more-fields"
+                  aria-expanded={showPages}
+                  onClick={() => setShowPages(!showPages)}
+                >
+                  <ChevronDown size={18} />
+                  {showPages ? 'Hide pages' : 'Manage pages'} ({score.pages.length})
+                </button>
+                <div className="thumbnails" hidden={!showPages}>
+                  {score.pages.map((s, i) => (
+                    <div
+                      className="thumb"
+                      key={s}
+                      draggable={!locked}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDragStart={(e) => e.dataTransfer.setData('application/x-valve', String(i))}
+                      onDrop={(e) => {
+                        const num = e.dataTransfer.getData('application/x-valve')
+                        if (/^\d+$/.test(num) && +num < score.pages.length && !locked) {
+                          e.preventDefault()
+                          changePart({ pages: move(score.pages, +num, i) })
+                        }
+                      }}
+                    >
+                      <div className="thumb-image">
+                        <img
+                          draggable={false}
+                          src={imageURL(s)}
+                          alt={'Page ' + (i + 1)}
+                          loading="lazy"
+                        />
+                        <span>{i + 1}</span>
+                      </div>
+                      <div>
+                        {[
+                          {
+                            icon: ChevronLeft,
+                            title: 'Move earlier',
+                            fn: () => changePart({ pages: move(score.pages, i, i - 1) }),
+                            disabled: !i,
+                          },
+                          {
+                            icon: ChevronRight,
+                            title: 'Move later',
+                            fn: () => changePart({ pages: move(score.pages, i, i + 1) }),
+                            disabled: i === score.pages.length - 1,
+                          },
+                          { icon: RotateCw, title: 'Rotate', fn: () => rotate(i) },
+                          {
+                            icon: Trash2,
+                            title: 'Remove',
+                            fn: () => changePart({ pages: score.pages.filter((v) => v !== s) }),
+                          },
+                        ].map(({ icon: Icon, title, fn, disabled }) => (
+                          <button
+                            type="button"
+                            key={title}
+                            disabled={locked || disabled}
+                            title={title + ' · Page ' + (i + 1)}
+                            aria-label={title + ' page ' + (i + 1)}
+                            onClick={fn}
+                          >
+                            <Icon size={16} />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
+            )}
+            <fieldset disabled={saving} className="edit-fields">
               <div className="field span">
                 <label htmlFor="band">Bands</label>
                 <div className="band-edit">

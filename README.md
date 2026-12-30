@@ -4,7 +4,11 @@ A private, single-owner trumpet music library for tablet and desktop. Search by 
 
 ## Instrument parts
 
-Choose a trumpet or cornet part from the arrow in the Instrument part field, or type your own label. In the library and favorites, choose **Instrument part** from the sort menu. Trumpet and cornet come first, followed by other instruments and then pieces without a part. Numbered parts sort numerically within each instrument. The original spelling stays visible, and equivalent labels such as “1st Trumpet” and “Trumpet 1” sort and filter together. Use **Search options → Instrument part** to show one part across your bands.
+Use **Edit piece and parts** to add a score to an existing piece. Choose a preset or type a name, then add PDFs or photos to that part. **Add part** starts a separate set of pages. Switch between the tabs to check page order before saving. Titles, covers, notes, bands and dates belong to the whole piece.
+
+The first score becomes **My part**, including when you open an older single-part piece. Choose **Set as my part** in the editor or piece details to change the assignment. Covers and setlists normally open your assigned score. The part menu under a cover or at the top of the stand opens another score without changing your assignment. Use the part selector in piece details to resume or download that part alone.
+
+In the library or favorites, sort by **Instrument part** to group pieces by assignment. Numbered parts sort numerically. **Search options → Instrument part** finds every piece containing that part and opens the matching score. Select **Only when it’s my part** to narrow the results to your assignments. Equivalent labels such as “1st Trumpet” and “Trumpet 1” sort and filter together while keeping their original spelling.
 
 ## On the stand
 

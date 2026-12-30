@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronUp, ChevronDown, Plus, X, Search } from 'lucide-react'
 import { Modal, errorText } from './Common'
-import { move, normalize, type Piece, type Setlist } from './music'
+import { assignedPart, move, normalize, partsOf, type Piece, type Setlist } from './music'
 import { Cover } from './Print'
 import { partLabel } from './parts'
 
@@ -21,7 +21,8 @@ export default function SetEditor({
   const [title, setTitle] = useState(original?.title || '')
   const [selected, setSelected] = useState(
     () =>
-      original?.items.filter((id) => pieces.some((p) => p.id === id)) || (include ? [include.id] : []),
+      original?.items.filter((id) => pieces.some((p) => p.id === id)) ||
+      (include ? [include.id] : []),
   )
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
@@ -50,7 +51,14 @@ export default function SetEditor({
   const matches = pieces.filter(
     (p) =>
       !selected.includes(p.id) &&
-      normalize([p.title, p.composer, p.part, partLabel(p.part), ...p.bands].join(' ')).includes(normalize(query)),
+      normalize(
+        [
+          p.title,
+          p.composer,
+          ...partsOf(p).flatMap((s) => [s.part, partLabel(s.part)]),
+          ...p.bands,
+        ].join(' '),
+      ).includes(normalize(query)),
   )
   return (
     <Modal wide title={original ? 'Edit setlist' : 'New setlist'} close={close} busy={busy}>
@@ -75,7 +83,10 @@ export default function SetEditor({
                   <div className="set-edit" key={id}>
                     <span>{i + 1}</span>
                     <Cover piece={p} />
-                    <strong>{p.title}{p.part && <small>{p.part}</small>}</strong>
+                    <strong>
+                      {p.title}
+                      <small>{assignedPart(p).part}</small>
+                    </strong>
                     <button
                       className="icon-btn"
                       type="button"
@@ -134,7 +145,7 @@ export default function SetEditor({
                 <Cover piece={p} />
                 <strong>
                   {p.title}
-                  <small>{[p.composer, p.part].filter(Boolean).join(' · ')}</small>
+                  <small>{[p.composer, assignedPart(p).part].filter(Boolean).join(' · ')}</small>
                 </strong>
                 <Plus />
               </button>

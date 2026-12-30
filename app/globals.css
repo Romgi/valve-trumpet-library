@@ -1110,6 +1110,78 @@ main.wrap {
   height: 100%;
   object-fit: cover;
 }
+.catalog-extra:empty {
+  display: none;
+}
+.open-part {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 42px;
+  gap: 6px;
+  font-size: 0.875rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+.open-part strong {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  font-weight: 690;
+}
+.open-part small {
+  font-weight: 650;
+  color: var(--gray);
+  font-size: 0.8125rem;
+}
+.open-part select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  opacity: 0;
+  font-size: 1rem;
+}
+.open-part:focus-within {
+  outline: 2px solid #256cdb;
+  border-radius: 6px;
+}
+.open-part:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.only-mine {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 38px;
+  font-weight: 620;
+  cursor: pointer;
+}
+.only-mine input {
+  margin: 0;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ink);
+}
+.detail-parts .choice {
+  width: 100%;
+  max-width: 100%;
+}
+.detail-parts .plain {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.875rem;
+  min-height: 42px;
+}
+.perform-part {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .catalog-detail,
 .catalog-detail span {
   display: flex;
@@ -1148,8 +1220,24 @@ main.wrap {
   .rows.with-detail {
     --cols: minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 0.85fr) 58px 130px 42px 42px;
   }
-  .rows.with-detail .catalog-detail {
+  .rows.with-detail .catalog-extra {
     grid-area: 1/5;
+    min-width: 0;
+    padding: 6px 0;
+  }
+  .rows .open-part {
+    gap: 3px;
+    width: 100%;
+  }
+  .rows .open-part strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .rows .open-part svg:first-child {
+    display: none;
+  }
+  .rows .open-part svg:last-of-type {
+    margin-left: auto;
   }
   .rows.with-detail .catalog-detail span {
     display: none;
@@ -1180,8 +1268,9 @@ main.wrap {
   .rows .count svg {
     display: block;
   }
-  .rows.with-detail .catalog-detail {
+  .rows.with-detail .catalog-extra {
     grid-area: 4/2;
+    min-width: 0;
   }
   .rows.with-detail .play:after {
     bottom: 0;

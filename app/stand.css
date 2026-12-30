@@ -126,6 +126,35 @@
   color: #ceced4;
   margin-top: 3px;
 }
+.read-part {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  max-width: min(35vw, 320px);
+  flex-shrink: 0;
+  border-radius: 10px;
+  padding: 0 12px;
+  background: #ffffff14;
+  font-weight: 670;
+}
+.read-part:hover {
+  background: #38383a;
+}
+.read-part span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.read-part small {
+  white-space: nowrap;
+  font-size: 13px;
+  color: #ffcb7f;
+}
+.read-part select {
+  font-size: 16px;
+}
 .read-bottom {
   bottom: max(18px, env(safe-area-inset-bottom));
   left: 50%;
@@ -164,6 +193,7 @@
   background: #38383a;
 }
 .reader button:focus-visible,
+.read-part:focus-within,
 .page-control label:focus-within {
   outline: 2px solid #ffb247;
 }
@@ -189,10 +219,12 @@
   position: relative;
   font-weight: 700;
 }
+.read-part select,
 .page-control select {
   position: absolute;
   inset: 0;
   width: 100%;
+  height: 100%;
   opacity: 0;
   cursor: pointer;
 }
@@ -245,6 +277,22 @@
   .progress button {
     padding: 0;
     min-width: 36px;
+  }
+}
+@media (max-width: 600px) {
+  .read-top {
+    flex-wrap: wrap;
+  }
+  .read-top .playing {
+    flex: 1;
+  }
+  .read-part {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+  .read-part svg {
+    margin-left: auto;
   }
 }
 @media (max-width: 364px) {

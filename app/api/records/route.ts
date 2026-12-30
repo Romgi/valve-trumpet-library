@@ -1,11 +1,14 @@
 import { z } from 'zod'
 import { libraryAccess } from '@/app/access'
 import { validSheet, remove, failure, fetchLibrary, saveRecord } from '@/app/storage'
-import { samples } from '@/app/music'
+import { partsOf, samples, type Piece } from '@/app/music'
+import { partKey } from '@/app/parts'
 
 export const dynamic = 'force-dynamic'
 
 const id = z.string().regex(/^[a-z0-9-]{1,60}$/)
+const part = z.string().trim().max(120)
+const pages = z.array(z.string().max(200)).min(1).max(500)
 const base = z.object({
   id,
   revision: z.number().int().nonnegative(),
@@ -16,7 +19,11 @@ const record = z.discriminatedUnion('kind', [
   base.extend({
     kind: z.literal('piece'),
     composer: z.string().trim().max(200),
-    part: z.string().trim().max(120),
+    part,
+    pages,
+    partId: id.optional(),
+    additionalParts: z.array(z.object({ id, part, pages })).max(99).optional(),
+    assignedPartId: id.optional(),
     notes: z.string().trim().max(8000),
     favorite: z.boolean(),
     bands: z.array(z.string().trim().min(1).max(120)).max(40),
@@ -26,10 +33,40 @@ const record = z.discriminatedUnion('kind', [
       .optional(),
     received: z.string().date().optional(),
     lastPlayed: z.string().date().optional(),
-    pages: z.array(z.string().max(200)).min(1).max(500),
   }),
   base.extend({ kind: z.literal('set'), items: z.array(id).max(1000) }),
 ])
+
+function validatePiece(piece: Piece) {
+  const parts = partsOf(piece)
+  const ids = new Set(parts.map((p) => p.id))
+  if (ids.size !== parts.length) return 'Each part needs a unique ID.'
+  if (piece.assignedPartId && !ids.has(piece.assignedPartId))
+    return 'Choose one of the listed parts as your part.'
+  if (parts.length > 1) {
+    const names = new Set(parts.map((p) => partKey(p.part)))
+    if (names.has('') || names.size !== parts.length) return 'Give each part a distinct name.'
+  }
+
+  const prefix = piece.id + '/'
+  const cover = piece.customCover?.key
+  if (cover && !cover.startsWith(prefix)) return 'Invalid cover. Choose a different image.'
+  const practice = samples.find((p) => p.id === piece.id)
+  for (const { pages } of parts) {
+    for (const page of pages) {
+      if (page === cover) return 'The cover must be separate from your sheet music.'
+      if (validSheet.test(page) && page.startsWith(prefix)) continue
+      if (!practice?.pages.includes(page)) return 'Invalid page. Add the page again.'
+    }
+  }
+}
+
+// Shared sheets can move between parts. Only discard images the entire piece has stopped using.
+function ownedFiles(piece: Piece) {
+  const keys = partsOf(piece).flatMap((p) => p.pages)
+  if (piece.customCover) keys.push(piece.customCover.key)
+  return keys.filter((key) => key.startsWith(piece.id + '/') && validSheet.test(key))
+}
 
 export async function GET() {
   const access = await libraryAccess()
@@ -42,33 +79,24 @@ export async function GET() {
 export async function POST(req: Request) {
   const access = await libraryAccess()
   if (!access) return failure('Sign in to use Valve.', 401)
-  if (req.headers.get('X-Valve') !== 'library') return failure('Sign in again to save changes.', 403)
-  const parsed = z.object({ item: record, del: z.boolean().optional() }).safeParse(
-    await req.json().catch(() => null),
-  )
+  if (req.headers.get('X-Valve') !== 'library')
+    return failure('Sign in again to save changes.', 403)
+  const parsed = z
+    .object({ item: record, del: z.boolean().optional() })
+    .safeParse(await req.json().catch(() => null))
   if (!parsed.success) return failure('Check your piece details and page count, then try again.')
   const { item, del } = parsed.data
-  const practice = samples.find((p) => p.id === item.id)
-  if (item.kind === 'piece' && item.customCover) {
-    const key = item.customCover.key
-    if (!key.startsWith(item.id + '/') || item.pages.includes(key))
-      return failure('Invalid cover. Choose a different image.')
+  if (item.kind === 'piece') {
+    const error = validatePiece(item)
+    if (error) return failure(error)
   }
-  if (
-    item.kind === 'piece' &&
-    !item.pages.every(
-      (page) =>
-        (validSheet.test(page) && page.startsWith(item.id + '/')) || practice?.pages.includes(page),
-    )
-  )
-    return failure('Invalid page. Add the page again.')
   const result = await saveRecord(item, !!del)
-  if (!result) return failure('This changed on another device. Refresh the library and try again.', 409)
+  if (!result)
+    return failure('This changed on another device. Refresh the library and try again.', 409)
   const { previous, saved } = result
   if (previous?.kind === 'piece') {
-    const next = new Set(del || item.kind !== 'piece' ? [] : [...item.pages, item.customCover?.key])
-    const owned = previous.customCover ? [...previous.pages, previous.customCover.key] : previous.pages
-    const removed = owned.filter((k) => validSheet.test(k) && !next.has(k))
+    const next = new Set(del || saved.kind !== 'piece' ? [] : ownedFiles(saved))
+    const removed = ownedFiles(previous).filter((key) => !next.has(key))
     if (removed.length) await remove(removed).catch(() => console.error('Page cleanup failed'))
   }
   return Response.json(saved)

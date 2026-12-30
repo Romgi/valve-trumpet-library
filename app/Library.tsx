@@ -7,6 +7,7 @@ import {
   CalendarDays,
   BookOpen,
   Check,
+  ChevronDown,
   ChevronRight,
   CircleHelp,
   Ellipsis,
@@ -30,6 +31,10 @@ import {
 } from 'lucide-react'
 import {
   imageURL,
+  assignedPart,
+  partsOf,
+  partFor,
+  partBookmark,
   normalize,
   compareStrings,
   compareDates,
@@ -39,6 +44,7 @@ import {
   request,
   sample,
   type Piece,
+  type ScorePart,
   type RecordItem,
   type Setlist,
 } from './music'
@@ -69,9 +75,10 @@ const pages = ['Library', 'Favorites', 'Setlists'] as const
 type Tab = (typeof pages)[number]
 type Panel =
   | { type: 'none' | 'account' | 'metro' | 'clear' | 'help' }
-  | { type: 'piece'; p?: Piece }
+  | { type: 'piece'; p?: Piece; partId?: string }
   | { type: 'set'; s?: Setlist; p?: Piece }
-  | { type: 'details' | 'add'; p: Piece }
+  | { type: 'details'; p: Piece; partId: string }
+  | { type: 'add'; p: Piece }
   | { type: 'delete'; item: RecordItem }
 const dotColors = ['#456fdb', '#ca5134', '#14866e', '#9659b7', '#db7a18', '#a85778']
 function color(s: string) {
@@ -79,6 +86,44 @@ function color(s: string) {
   return dotColors[
     common.includes(s) ? common.indexOf(s) : [...s].reduce((a, b) => a + b.charCodeAt(0), 0) % 6
   ]
+}
+
+function OpenPart({
+  piece,
+  score,
+  open,
+}: {
+  piece: Piece
+  score: ScorePart
+  open: (id: string) => void
+}) {
+  const mine = assignedPart(piece)
+  const parts = partsOf(piece)
+  return (
+    <label className="open-part" title={'Open a part · My part is ' + mine.part}>
+      <Music2 size={15} />
+      <strong>{score.part}</strong>
+      <small>+{parts.length - 1}</small>
+      <ChevronDown size={15} />
+      <select
+        aria-label={'Open a part of ' + piece.title}
+        value=""
+        onChange={(e) => {
+          if (e.target.value) open(e.target.value)
+        }}
+      >
+        <option value="" disabled>
+          Choose a part to perform
+        </option>
+        {parts.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.part}
+            {s.id === mine.id ? ' · My part' : ''} · {plural(s.pages.length, 'page')}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
 }
 
 export default function Library({
@@ -97,6 +142,7 @@ export default function Library({
   const [composer, setComposer] = useState('')
   const [band, setBand] = useState('')
   const [part, setPart] = useState('')
+  const [onlyMine, setOnlyMine] = useState(false)
   const [sort, setSort] = useState('new')
   const [grid, setGrid] = useState(true)
   const [filters, setFilters] = useState(false)
@@ -105,7 +151,12 @@ export default function Library({
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [recent, setRecent] = useState<Record<string, { page: number; time: number }>>({})
-  const [show, setShow] = useState<{ pieces: Piece[]; index: number; start: number } | null>(null)
+  const [show, setShow] = useState<{
+    pieces: Piece[]
+    index: number
+    start: number
+    initialPartId?: string
+  } | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const filterBox = useRef<HTMLDivElement>(null)
   const toastTimeout = useRef<number>(0)
@@ -124,6 +175,7 @@ export default function Library({
     setSearch('')
     setBand('')
     setPart('')
+    setOnlyMine(false)
     setField('All')
     setComposer('')
     setFilters(false)
@@ -140,8 +192,11 @@ export default function Library({
       ? 'lastPlayed'
       : null
   const dateHeading =
-    dateField === 'received' ? 'Date received' : dateField === 'lastPlayed' ? 'Last played' : undefined
-  const detailHeading = sort === 'part' ? 'Part' : dateHeading
+    dateField === 'received'
+      ? 'Date received'
+      : dateField === 'lastPlayed'
+        ? 'Last played'
+        : undefined
   const oldestFirst = sort.endsWith('-asc')
   const lists = data.filter((v): v is Setlist => v.kind === 'set').sort((a, b) => b.added - a.added)
   const practice = pieces.filter((p) => sample(p.id))
@@ -150,29 +205,39 @@ export default function Library({
     compareStrings,
   )
   const parts = useMemo(
-    () => indexParts(data.flatMap((item) => item.kind === 'piece' ? [item.part] : [])),
+    () =>
+      indexParts(
+        data.flatMap((item) => (item.kind === 'piece' ? partsOf(item).map((s) => s.part) : [])),
+      ),
     [data],
   )
   const selectedPart = parts.choices.get(part)
   const searchWords = normalize(search).split(/\s+/)
   const results = pieces
-    .filter((p) => {
-      if (tab === 'Favorites' && !p.favorite) return false
-      if (band && (band === '__none' ? p.bands.length !== 0 : !p.bands.includes(band))) return false
-      if (composer && composer !== p.composer) return false
-      const instrument = parts.entries.get(p.part)!
-      if (selectedPart && part !== instrument.key) return false
-      if (!search) return true
-      const haystack = normalize(
-        field === 'Title'
-          ? p.title
-          : field === 'Composer'
-            ? p.composer
-            : [p.title, p.composer, p.part, instrument.label, ...p.bands].join(' '),
-      )
-      return searchWords.every((w) => haystack.includes(w))
+    .flatMap((p) => {
+      if (tab === 'Favorites' && !p.favorite) return []
+      if (band && (band === '__none' ? p.bands.length !== 0 : !p.bands.includes(band))) return []
+      if (composer && composer !== p.composer) return []
+      const mine = assignedPart(p)
+      const scores = partsOf(p)
+      const matches = (s: ScorePart) => {
+        const info = parts.entries.get(s.part)!
+        if (selectedPart && (info.key !== part || (onlyMine && s.id !== mine.id))) return false
+        if (!search) return true
+        const text =
+          field === 'Title'
+            ? p.title
+            : field === 'Composer'
+              ? p.composer
+              : [p.title, p.composer, s.part, info.label, ...p.bands].join(' ')
+        const haystack = normalize(text)
+        return searchWords.every((word) => haystack.includes(word))
+      }
+      // One result per piece. Prefer the assigned part unless the search calls for another.
+      const score = matches(mine) ? mine : scores.find(matches)
+      return score ? [{ p, score }] : []
     })
-    .sort((a, b) => {
+    .sort(({ p: a, score: aPart }, { p: b, score: bPart }) => {
       const title = compareStrings(a.title, b.title)
       if (dateField) return compareDates(a[dateField], b[dateField], oldestFirst) || title
       switch (sort) {
@@ -185,16 +250,20 @@ export default function Library({
         case 'band':
           return compareStrings(a.bands.join(' ') || '￿', b.bands.join(' ') || '￿') || title
         case 'part':
-          return parts.entries.get(a.part)!.order - parts.entries.get(b.part)!.order || title
+          return (
+            parts.entries.get(aPart.part)!.order - parts.entries.get(bPart.part)!.order || title
+          )
         case 'used':
           return (recent[b.id]?.time || 0) - (recent[a.id]?.time || 0) || b.added - a.added
         case 'pages':
-          return b.pages.length - a.pages.length || title
+          return bPart.pages.length - aPart.pages.length || title
         default:
           return b.added - a.added
       }
     })
   const filtered = !!(band || search || composer || selectedPart || field !== 'All')
+  const showPartColumn = sort === 'part' || results.some(({ p }) => p.additionalParts?.length)
+  const detailHeading = dateHeading ?? (showPartColumn ? 'Part' : undefined)
   useEffect(() => {
     try {
       setGrid(localStorage.getItem('valve-layout') !== 'list')
@@ -253,20 +322,25 @@ export default function Library({
       localStorage.setItem('valve-layout', g ? 'grid' : 'list')
     } catch {}
   }
-  function remember(id: string, n: number) {
+  function remember(id: string, n: number, bookmark: string) {
     setRecent((prev) => {
-      const next = { ...prev, [id]: { page: n, time: Date.now() } }
+      const time = Date.now()
+      const next = {
+        ...prev,
+        [id]: { page: prev[id]?.page ?? 0, time },
+        [bookmark]: { page: n, time },
+      }
       try {
         localStorage.setItem('valve-recent', JSON.stringify(next))
       } catch {}
       return next
     })
   }
-  function perform(sequence: Piece[], index = 0, start = 0) {
+  function perform(sequence: Piece[], index = 0, start = 0, initialPartId?: string) {
     close()
     say('')
     enterFull()
-    setShow({ pieces: sequence, index, start })
+    setShow({ pieces: sequence, index, start, initialPartId })
   }
   async function store(item: RecordItem, del = false) {
     const saved = await request<RecordItem>('/api/records', {
@@ -303,7 +377,9 @@ export default function Library({
     return s.items.map((id) => pieces.find((p) => p.id === id)).filter((p): p is Piece => !!p)
   }
   const details = panel.type === 'details' ? panel.p : undefined
-  const last = details ? recent[details.id]?.page || 0 : 0
+  const detailPart = panel.type === 'details' ? partFor(panel.p, panel.partId) : undefined
+  const last = details && detailPart ? recent[partBookmark(details, detailPart)]?.page || 0 : 0
+  const multiple = !!details?.additionalParts?.length
   const none = tab === 'Setlists' ? !lists.length : !results.length
   const deleteItem = panel.type === 'delete' ? panel.item : undefined
   const filterOptions = [
@@ -430,14 +506,28 @@ export default function Library({
                         label="Filter by instrument part"
                         value={selectedPart ? part : ''}
                         options={[['', 'All parts'], ...parts.choices]}
-                        change={setPart}
+                        change={(v) => {
+                          setPart(v)
+                          if (!v) setOnlyMine(false)
+                        }}
                       />
+                      {selectedPart && pieces.some((p) => p.additionalParts?.length) && (
+                        <label className="only-mine">
+                          <input
+                            type="checkbox"
+                            checked={onlyMine}
+                            onChange={(e) => setOnlyMine(e.target.checked)}
+                          />
+                          Only when it’s my part
+                        </label>
+                      )}
                       <div className="row-end">
                         <button
                           className="plain"
                           onClick={() => {
                             setComposer('')
                             setPart('')
+                            setOnlyMine(false)
                             setField('All')
                           }}
                         >
@@ -466,9 +556,15 @@ export default function Library({
                 <Select
                   label="Sort music"
                   icon={
-                    oldestFirst || sort === 'part' ? <ArrowUpNarrowWide size={19} /> : <ArrowDownWideNarrow size={19} />
+                    oldestFirst || sort === 'part' ? (
+                      <ArrowUpNarrowWide size={19} />
+                    ) : (
+                      <ArrowDownWideNarrow size={19} />
+                    )
                   }
-                  compact={dateField === 'received' ? 'Received' : detailHeading}
+                  compact={
+                    dateField === 'received' ? 'Received' : sort === 'part' ? 'Part' : dateHeading
+                  }
                   value={sort}
                   change={(v) => {
                     setSort(v)
@@ -503,6 +599,7 @@ export default function Library({
                     {plural(results.length, 'piece')}
                     {composer ? ' by ' + composer : ''}
                     {selectedPart && ' · ' + selectedPart}
+                    {selectedPart && onlyMine && ' · My part'}
                   </span>
                   <button onClick={reset}>
                     Clear filters <X size={15} />
@@ -510,7 +607,9 @@ export default function Library({
                 </div>
               )}
               {results.length > 0 && (
-                <div className={(grid ? 'gallery' : 'rows') + (detailHeading ? ' with-detail' : '')}>
+                <div
+                  className={(grid ? 'gallery' : 'rows') + (detailHeading ? ' with-detail' : '')}
+                >
                   {!grid && (
                     <div className="columns">
                       <span>Piece</span>
@@ -520,13 +619,13 @@ export default function Library({
                       {detailHeading && <span>{detailHeading}</span>}
                     </div>
                   )}
-                  {results.map((p) => (
+                  {results.map(({ p, score }) => (
                     <article className="entry" key={p.id}>
                       <button
                         className="play"
                         aria-label={'Perform ' + p.title}
-                        title={'Perform ' + p.title}
-                        onClick={() => perform([p])}
+                        title={['Perform ' + p.title, score.part].filter(Boolean).join(' · ')}
+                        onClick={() => perform([p], 0, 0, score.id)}
                       >
                         <span className="cover">
                           <Cover piece={p} />
@@ -542,7 +641,7 @@ export default function Library({
                         className="more icon-btn"
                         aria-label={'Options for ' + p.title}
                         title="Piece details and options"
-                        onClick={() => pop({ type: 'details', p })}
+                        onClick={() => pop({ type: 'details', p, partId: score.id })}
                       >
                         <Ellipsis size={22} />
                       </button>
@@ -571,34 +670,43 @@ export default function Library({
                         )}
                         <span className="count">
                           <Files size={15} />
-                          {grid ? plural(p.pages.length, 'page') : p.pages.length}
+                          {grid ? plural(score.pages.length, 'page') : score.pages.length}
                         </span>
                       </div>
-                      {sort === 'part' && (
-                        <div className="catalog-detail catalog-part">
-                          <span><Music2 size={15} /></span>
-                          {p.part.trim() ? <b>{p.part}</b> : <em>No part</em>}
-                        </div>
-                      )}
-                      {dateField && (
-                        <div className="catalog-detail">
-                          {p[dateField] && (
-                            <span>
-                              {dateField === 'received' ? (
-                                <CalendarDays size={15} />
-                              ) : (
-                                <CalendarCheck size={15} />
-                              )}
-                              {dateField === 'received' ? 'Received' : 'Last played'}
-                            </span>
+                      <div className="catalog-extra">
+                        {!!p.additionalParts?.length && (
+                          <OpenPart piece={p} score={score} open={(id) => perform([p], 0, 0, id)} />
+                        )}
+                        {!p.additionalParts?.length &&
+                          !dateField &&
+                          (sort === 'part' || (!grid && showPartColumn)) && (
+                            <div className="catalog-detail catalog-part">
+                              <span>
+                                <Music2 size={15} />
+                              </span>
+                              {score.part.trim() ? <b>{score.part}</b> : <em>No part</em>}
+                            </div>
                           )}
-                          {p[dateField] ? (
-                            <time dateTime={p[dateField]}>{dateLabel(p[dateField])}</time>
-                          ) : (
-                            <em>No date set</em>
-                          )}
-                        </div>
-                      )}
+                        {dateField && (
+                          <div className="catalog-detail">
+                            {p[dateField] && (
+                              <span>
+                                {dateField === 'received' ? (
+                                  <CalendarDays size={15} />
+                                ) : (
+                                  <CalendarCheck size={15} />
+                                )}
+                                {dateField === 'received' ? 'Received' : 'Last played'}
+                              </span>
+                            )}
+                            {p[dateField] ? (
+                              <time dateTime={p[dateField]}>{dateLabel(p[dateField])}</time>
+                            ) : (
+                              <em>No date set</em>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </article>
                   ))}
                 </div>
@@ -628,7 +736,11 @@ export default function Library({
                     >
                       <Trash2 size={19} />
                     </button>
-                    <button className="secondary" disabled={!seq.length} onClick={() => perform(seq)}>
+                    <button
+                      className="secondary"
+                      disabled={!seq.length}
+                      onClick={() => perform(seq)}
+                    >
                       <Maximize size={17} />
                       Perform
                     </button>
@@ -639,9 +751,11 @@ export default function Library({
                       <Cover piece={p} />
                       <strong>
                         {p.title}
-                        <small>{[p.composer, p.part].filter(Boolean).join(' · ')}</small>
+                        <small>
+                          {[p.composer, assignedPart(p).part].filter(Boolean).join(' · ')}
+                        </small>
                       </strong>
-                      <span>{plural(p.pages.length, 'page')}</span>
+                      <span>{plural(assignedPart(p).pages.length, 'page')}</span>
                       <ChevronRight />
                     </button>
                   ))}
@@ -704,7 +818,9 @@ export default function Library({
           )}
           {!!practice.length && tab === 'Library' && !filtered && (
             <footer>
-              <span>Includes {plural(practice.length, 'practice arrangement')} with example bands.</span>
+              <span>
+                Includes {plural(practice.length, 'practice arrangement')} with example bands.
+              </span>
               <button onClick={() => pop({ type: 'clear' })}>Remove examples</button>
             </footer>
           )}
@@ -713,6 +829,7 @@ export default function Library({
       {panel.type === 'piece' && (
         <Editor
           original={panel.p}
+          initialPartId={panel.partId}
           save={async (p) => {
             await store(p)
             navigate('Library')
@@ -753,25 +870,31 @@ export default function Library({
               Tap the cover or title. The score fills the screen. Tap the center to hide or show the
               controls.
             </p>
+            <h3>Choose your part</h3>
+            <p>
+              The first part you add becomes My part. Use Edit piece and parts to add another score
+              or change your assignment. Tap a part name in the library or on the stand to switch
+              scores without changing your assignment. Setlists start with My part.
+            </p>
             <h3>Turn a page</h3>
             <p>
-              Tap the right or left edge, swipe sideways, or use the arrow keys. Pedals that send arrow
-              keys, Page Up or Page Down work too.
+              Tap the right or left edge, swipe sideways, or use the arrow keys. Pedals that send
+              arrow keys, Page Up or Page Down work too.
             </p>
             <h3>Two pages</h3>
             <p>
-              Turn your tablet sideways. Choose Two pages to keep the right page in sight as it slides to
-              the left.
+              Turn your tablet sideways. Choose Two pages to keep the right page in sight as it
+              slides to the left.
             </p>
             <h3>Scroll</h3>
             <p>
-              Drag to move through the part, or start auto-scroll and adjust the speed. Touch the music
-              to pause.
+              Drag to move through the part, or start auto-scroll and adjust the speed. Touch the
+              music to pause.
             </p>
             <h3>Find your place</h3>
             <p>
-              Tap the page count to jump. Use a piece’s options to resume your last page on this device.
-              In a setlist, turning past the end opens the next piece.
+              Tap the page count to jump. Use a piece’s options to resume your last page on this
+              device. In a setlist, turning past the end opens the next piece.
             </p>
             <h3>Before a performance</h3>
             <p>
@@ -801,12 +924,12 @@ export default function Library({
             )}
           </div>
           <p className="caption">
-            Your music and setlists are stored in your private Vercel project. Reading preferences and the last page
-            you opened stay on this device.
+            Your music and setlists are stored in your private Vercel project. Reading preferences
+            and the last page you opened stay on this device.
           </p>
         </Modal>
       )}
-      {details && (
+      {details && detailPart && (
         <Modal title="Piece details" close={close} busy={busy}>
           <div className="identity piece-summary">
             <Cover piece={details} />
@@ -814,11 +937,49 @@ export default function Library({
               <h3>{details.title}</h3>
               <p>{details.composer}</p>
               <small>
-                {[details.part, plural(details.pages.length, 'page')].filter(Boolean).join(' · ')}
+                {multiple
+                  ? plural(partsOf(details).length, 'part') +
+                    ' · My part is ' +
+                    assignedPart(details).part
+                  : [detailPart.part, plural(detailPart.pages.length, 'page')]
+                      .filter(Boolean)
+                      .join(' · ')}
               </small>
             </div>
           </div>
           {!!details.bands.length && <p className="caption">{details.bands.join(' · ')}</p>}
+          {multiple && (
+            <div className="detail-parts">
+              <Select
+                label="Selected instrument part"
+                icon={<Music2 size={18} />}
+                value={detailPart.id}
+                options={partsOf(details).map((s) => [
+                  s.id,
+                  s.part +
+                    ' · ' +
+                    plural(s.pages.length, 'page') +
+                    (s.id === assignedPart(details).id ? ' · My part' : ''),
+                ])}
+                change={(id) => pop({ type: 'details', p: details, partId: id })}
+              />
+              {detailPart.id !== assignedPart(details).id && (
+                <button
+                  className="plain"
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      const saved = await store({ ...details, assignedPartId: detailPart.id })
+                      if (saved.kind === 'piece')
+                        pop({ type: 'details', p: saved, partId: detailPart.id })
+                    })
+                  }
+                >
+                  <Check size={16} /> Set as my part
+                </button>
+              )}
+            </div>
+          )}
           <dl className="piece-dates">
             <div>
               <dt>Date received</dt>
@@ -831,9 +992,9 @@ export default function Library({
           </dl>
           {details.notes && <p className="notes">{details.notes}</p>}
           {sample(details.id) && <p className="caption">Practice arrangement · Example library</p>}
-          <button className="primary full" onClick={() => perform([details])}>
+          <button className="primary full" onClick={() => perform([details], 0, 0, detailPart.id)}>
             <Maximize size={19} />
-            Perform
+            <span className="perform-part">Perform{multiple && ' ' + detailPart.part}</span>
           </button>
           <div className="action-list">
             <button
@@ -841,22 +1002,23 @@ export default function Library({
               onClick={() =>
                 run(async () => {
                   const saved = await store({ ...details, lastPlayed: today() })
-                  if (saved.kind === 'piece') pop({ type: 'details', p: saved })
+                  if (saved.kind === 'piece')
+                    pop({ type: 'details', p: saved, partId: detailPart.id })
                 })
               }
             >
               {details.lastPlayed === today() ? <Check /> : <CalendarCheck />}
               {details.lastPlayed === today() ? 'Played today' : 'Mark as played today'}
             </button>
-            {last > 0 && last < details.pages.length && (
-              <button onClick={() => perform([details], 0, last)}>
+            {last > 0 && last < detailPart.pages.length && (
+              <button onClick={() => perform([details], 0, last, detailPart.id)}>
                 <BookOpen />
                 Resume on page {last + 1}
               </button>
             )}
-            <button onClick={() => pop({ type: 'piece', p: details })}>
+            <button onClick={() => pop({ type: 'piece', p: details, partId: detailPart.id })}>
               <Pencil />
-              Edit piece and pages
+              Edit piece and parts
             </button>
             <button onClick={() => pop({ type: 'add', p: details })}>
               <ListMusic />
@@ -866,13 +1028,14 @@ export default function Library({
               disabled={busy}
               onClick={() =>
                 run(async () => {
-                  await downloadPDF(details.title, details.pages.map(imageURL))
+                  const title = multiple ? details.title + ' - ' + detailPart.part : details.title
+                  await downloadPDF(title, detailPart.pages.map(imageURL))
                   close()
                 })
               }
             >
               <Download />
-              {busy ? 'Preparing PDF…' : 'Download PDF'}
+              {busy ? 'Working…' : multiple ? 'Download selected part as PDF' : 'Download PDF'}
             </button>
             <button className="red" onClick={() => pop({ type: 'delete', item: details })}>
               <Trash2 />
@@ -927,7 +1090,7 @@ export default function Library({
                 ? 'Delete “' + deleteItem.title + '”? All of its pieces will stay in the library.'
                 : '“' +
                   deleteItem.title +
-                  '” and its pages will be removed from your library and setlists. This can’t be undone.'
+                  '” and all its parts and pages will be removed from your library and setlists. This can’t be undone.'
               : 'Remove all ' +
                 practice.length +
                 ' practice arrangements, including any changes you made to them? Pieces you created will stay in your library.'}
@@ -954,7 +1117,14 @@ export default function Library({
           </div>
         </Modal>
       )}
-      {show && <Stand show={show} close={() => setShow(null)} remember={remember} />}
+      {show && (
+        <Stand
+          show={show}
+          initialPartId={show.initialPartId}
+          close={() => setShow(null)}
+          remember={remember}
+        />
+      )}
       {message && (
         <output className="toast" onClick={() => say('')}>
           {message}

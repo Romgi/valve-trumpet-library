@@ -1,0 +1,241 @@
+'use strict'
+const test = require('node:test')
+// Uses an in-memory fake for @vercel/blob. No network, no writes, no production credentials.
+const fs = require('node:fs')
+const path = require('node:path')
+const assert = require('node:assert').strict
+const { createRequire } = require('node:module')
+const root = path.resolve(__dirname, '..')
+const local = createRequire(path.join(root, 'package.json'))
+const ts = local('typescript')
+globalThis.fetch = () => {
+  throw Error('Unexpected external request')
+}
+const env = { NODE_ENV: 'production', VERCEL_ENV: 'production', VERCEL: '1' }
+const store = new Map()
+const catalog = 'music/catalog.json'
+let generation = 0
+class BlobPreconditionFailedError extends Error {}
+const blob = {
+  BlobPreconditionFailedError,
+  async get(key, options) {
+    assert.equal(options.access, 'private')
+    if (key === catalog) assert.equal(options.useCache, false)
+    const row = store.get(key)
+    if (!row) return null
+    return {
+      statusCode: 200,
+      stream: new Response(row.data).body,
+      blob: { etag: row.etag, contentType: row.contentType },
+    }
+  },
+  async put(key, data, options) {
+    assert.equal(options.access, 'private')
+    assert.equal(options.addRandomSuffix, false)
+    assert.equal(options.contentType, key === catalog ? 'application/json' : 'image/jpeg')
+    if (options.ifMatch && options.ifMatch !== store.get(key)?.etag) {
+      throw new BlobPreconditionFailedError()
+    }
+    if (!options.ifMatch && store.has(key) && !options.allowOverwrite) {
+      throw new Error('Blob already exists')
+    }
+    const etag = 'etag-' + ++generation
+    store.set(key, { data: Buffer.from(data), etag, contentType: options.contentType })
+    return { pathname: key, etag }
+  },
+  async del(keys) {
+    for (const path of keys) {
+      assert.notEqual(path, catalog)
+      assert.match(path, /^music\/[a-z0-9-]+\/[a-f0-9-]+\.jpg$/)
+      store.delete(path)
+    }
+  },
+}
+
+const cache = new Map()
+function load(file) {
+  if (cache.has(file)) return cache.get(file)
+  assert.ok(file.startsWith(path.join(root, 'app') + '/'))
+  if (file.endsWith('.json')) return JSON.parse(fs.readFileSync(file, 'utf8'))
+  const source = fs.readFileSync(file + '.ts', 'utf8')
+  const code = ts.transpileModule(source, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      esModuleInterop: true,
+    },
+  }).outputText
+  function scopedRequire(name) {
+    if (name === '@vercel/blob') return blob
+    if (name === 'zod') return local('zod')
+    if (name === 'server-only') return {}
+    if (name.startsWith('@/app/')) return load(path.resolve(root, name.slice(2)))
+    if (name.startsWith('./')) return load(path.resolve(path.dirname(file), name))
+    throw Error('Unapproved import: ' + name)
+  }
+  const exports = {}
+  cache.set(file, exports)
+  new Function('exports', 'require', 'process', code)(exports, scopedRequire, { env })
+  return exports
+}
+
+const records = load(path.join(root, 'app/api/records/route'))
+const sheets = load(path.join(root, 'app/api/sheet/route'))
+const { samples, partsOf, partFor, assignedPart, withParts, partBookmark } = load(
+  path.join(root, 'app/music'),
+)
+const endpoint = 'https://valve.invalid/api/'
+const page = Buffer.from([255, 216, 255, 217])
+const headers = { 'X-Valve': 'library' }
+function save(item, del = false, valid = true) {
+  return records.POST(
+    new Request(endpoint + 'records', {
+      method: 'POST',
+      headers: valid ? headers : {},
+      body: JSON.stringify({ item, del }),
+    }),
+  )
+}
+function upload(id, body = page, extra = headers) {
+  return sheets.POST(
+    new Request(endpoint + 'sheet?piece=' + encodeURIComponent(id), {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg', ...extra },
+      body,
+    }),
+  )
+}
+function download(key) {
+  return sheets.GET(new Request(endpoint + 'sheet?key=' + encodeURIComponent(key)))
+}
+async function ok(response) {
+  const r = await response
+  const body = await r.json()
+  assert.equal(r.status, 200, JSON.stringify(body).slice(0, 200))
+  return body
+}
+async function status(response, expected) {
+  assert.equal((await response).status, expected)
+}
+
+test('saves independent part scores, assignments and bookmarks and cleans up only unused files', async () => {
+  env.VALVE_PRIVATE_PROJECT = 'enabled'
+  const [example, other] = await ok(records.GET())
+  const get = async (id) => (await ok(records.GET())).find((piece) => piece.id === id)
+  const useKey = async (id) => (await ok(upload(id))).key
+  const id = 'multipart-demo'
+  const [first, second, third, shared, cover] = await Promise.all(
+    Array.from({ length: 5 }, () => useKey(id)),
+  )
+  const legacy = await ok(
+    save({
+      ...example,
+      id,
+      title: 'Summer Overture',
+      part: 'Trumpet 1',
+      pages: [first, shared],
+      customCover: { key: cover, position: 42 },
+      received: '2026-06-01',
+      lastPlayed: '2026-12-25',
+    }),
+  )
+  assert.equal(legacy.additionalParts, undefined)
+  assert.equal(assignedPart(legacy).id, 'main')
+  assert.deepEqual(
+    partsOf(legacy).map((p) => p.pages),
+    [[first, shared]],
+  )
+  assert.equal(partBookmark(legacy, assignedPart(legacy)), id)
+  const two = { id: 'part-2', part: 'Trumpet 2', pages: [second, shared] }
+  const three = { id: 'part-3', part: 'Cornet 4', pages: [third] }
+  const payload = { ...legacy, additionalParts: [two, three] }
+  for (const item of [
+    { ...payload, part: ' ' },
+    { ...payload, partId: 'part-2' },
+    { ...payload, assignedPartId: 'unknown' },
+    { ...payload, additionalParts: [two, { ...three, id: 'main' }] },
+    { ...payload, additionalParts: [two, { ...three, id: two.id }] },
+    { ...payload, additionalParts: [two, { ...three, id: '../escape' }] },
+    { ...payload, additionalParts: [two, { ...three, part: '1st Trumpet' }] },
+    { ...payload, additionalParts: [two, { ...three, part: '  B♭ Trumpet II  ' }] },
+    { ...payload, additionalParts: [two, { ...three, part: '  ' }] },
+    { ...payload, additionalParts: [two, { ...three, part: 'x'.repeat(121) }] },
+    { ...payload, additionalParts: [two, { ...three, pages: [] }] },
+    { ...payload, additionalParts: [two, { ...three, pages: Array(501).fill(third) }] },
+    {
+      ...payload,
+      additionalParts: [two, { ...three, pages: [third.replace(id, 'unauthorized')] }],
+    },
+    { ...payload, additionalParts: [two, { ...three, pages: [example.pages[0]] }] },
+    { ...payload, additionalParts: [two, { ...three, pages: [cover] }] },
+    {
+      ...payload,
+      additionalParts: Array.from({ length: 100 }, (_, n) => ({
+        ...three,
+        id: 'a' + n,
+        part: 'Horn ' + n,
+      })),
+    },
+    { ...payload, customCover: { key: third, position: 30 } },
+    { ...payload, customCover: { key: cover.replace(id, 'unauthorized'), position: 20 } },
+    { ...example, additionalParts: [{ ...three, pages: [other.pages[0]] }] },
+  ])
+    await status(save(item), 400)
+  assert.deepEqual(await get(id), legacy)
+
+  const initial = await ok(save(payload))
+  assert.deepEqual(initial, { ...payload, revision: legacy.revision + 1 })
+  assert.deepEqual(await get(id), initial)
+  assert.deepEqual(assignedPart(initial), partsOf(initial)[0])
+  assert.deepEqual(partFor(initial, two.id).pages, [second, shared])
+  const chosen = await ok(save(withParts(initial, partsOf(initial), three.id)))
+  assert.equal(assignedPart(await get(id)).id, three.id)
+  assert.deepEqual(partFor(chosen).pages, [third])
+  assert.deepEqual(partFor(chosen, 'invalid').pages, [third])
+  assert.equal(partBookmark(chosen, three), id + ':' + three.id)
+  const edited = await ok(save({ ...chosen, favorite: true }))
+  assert.deepEqual(edited.additionalParts, [two, three])
+  assert.deepEqual(assignedPart(edited), three)
+  assert.deepEqual(await get(id), edited)
+
+  const oldTab = { ...legacy, revision: edited.revision }
+  await status(save(oldTab), 409)
+  await status(save(oldTab, true), 409)
+  await status(save(chosen), 409)
+  assert.deepEqual(await get(id), edited)
+  for (const key of [first, second, third, shared, cover]) await status(download(key), 200)
+
+  const promoted = await ok(save(withParts(edited, [two, three], three.id)))
+  assert.equal(promoted.partId, two.id)
+  assert.equal(assignedPart(promoted).id, three.id)
+  assert.deepEqual(promoted.pages, [second, shared])
+  await status(download(first), 404)
+  for (const key of [second, third, shared, cover]) await status(download(key), 200)
+  const noExtras = await ok(save(withParts(promoted, [two], three.id)))
+  assert.deepEqual(noExtras.additionalParts, [])
+  assert.equal(noExtras.assignedPartId, two.id)
+  await status(download(third), 404)
+  for (const key of [second, shared, cover]) await status(download(key), 200)
+
+  const newPage = await useKey(id)
+  const nextCover = await useKey(id)
+  const restored = await ok(
+    save({
+      ...withParts(noExtras, [two, { ...three, pages: [newPage, shared] }], three.id),
+      customCover: { key: nextCover, position: 60 },
+    }),
+  )
+  await status(download(cover), 404)
+  for (const key of [second, newPage, shared, nextCover]) await status(download(key), 200)
+  await ok(save(restored, true))
+  assert.equal(await get(id), undefined)
+  assert.deepEqual([...store.keys()], [catalog])
+  const extra = await useKey(example.id)
+  const practice = await ok(
+    save(withParts(example, [{ ...three, pages: [extra] }, partsOf(example)[0]], 'main')),
+  )
+  assert.deepEqual(assignedPart(practice).pages, example.pages)
+  await ok(save(practice, true))
+  assert.deepEqual([...store.keys()], [catalog])
+  assert.deepEqual(await ok(records.GET()), samples.slice(1))
+})

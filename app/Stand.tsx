@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Maximize,
@@ -17,7 +18,7 @@ import {
   SkipForward,
   RefreshCw,
 } from 'lucide-react'
-import { imageURL, type Piece } from './music'
+import { assignedPart, imageURL, partBookmark, partFor, partsOf, type Piece } from './music'
 
 export function enterFull() {
   if (document.fullscreenEnabled && !document.fullscreenElement)
@@ -61,16 +62,29 @@ type Show = { pieces: Piece[]; index: number; start: number }
 
 export default function Stand({
   show,
+  initialPartId,
   close,
   remember,
 }: {
   show: Show
+  initialPartId?: string
   close: () => void
-  remember: (id: string, n: number) => void
+  remember: (id: string, n: number, bookmark: string) => void
 }) {
   const [index, setIndex] = useState(show.index)
   const piece = show.pieces[index]
-  const total = piece.pages.length
+  // A change at the stand is temporary, including when moving back through a setlist.
+  const [selections, setSelections] = useState(() => {
+    const map = new Map<string, string>()
+    if (initialPartId) map.set(show.pieces[show.index].id, initialPartId)
+    return map
+  })
+  const parts = partsOf(piece)
+  const assignedId = assignedPart(piece).id
+  const activePart = partFor(piece, selections.get(piece.id))
+  const bookmark = partBookmark(piece, activePart)
+  const pages = activePart.pages
+  const total = pages.length
   const [page, setPage] = useState(show.start)
   const [scroll, setScroll] = useState(() => pref('scroll') === 'yes')
   const [spread, setSpread] = useState(() => pref('spread') === 'yes')
@@ -116,15 +130,27 @@ export default function Stand({
       if (tile) frame.scrollTop = tile.offsetTop
     } else frame.scrollTop = 0
   }
-  function choose(i: number) {
-    if (i < 0 || i >= show.pieces.length) return
+  function resetScore() {
     setAnimate(false)
     setPage(0)
-    setIndex(i)
     setAuto(false)
     setZoom(100)
     setHint(false)
+    setEnd('')
+    press.current = null
+  }
+  function choose(i: number) {
+    if (i < 0 || i >= show.pieces.length) return
+    resetScore()
+    setIndex(i)
     setBars(false)
+  }
+  function choosePart(id: string) {
+    if (id === activePart.id) return
+    resetScore()
+    setSelections((current) => new Map(current).set(piece.id, id))
+    reader.current?.focus({ preventScroll: true })
+    reveal()
   }
   function flip(dir: number) {
     setHint(false)
@@ -183,13 +209,14 @@ export default function Stand({
     }
   }, [])
   useEffect(() => {
-    remember(piece.id, p)
-  }, [piece.id, p])
+    remember(piece.id, p, bookmark)
+  }, [piece.id, p, bookmark])
   // Warm the browser cache ahead of turns without decoding every full-size image.
   useEffect(() => {
     const ctrl = new AbortController()
     const next = show.pieces[index + 1]
-    const queue = [...(next?.pages.slice(0, 2) || []), ...(!scroll ? piece.pages.slice(p + 4) : [])]
+    const upcoming = next ? partFor(next, selections.get(next.id)).pages.slice(0, 2) : []
+    const queue = [...upcoming, ...(!scroll ? pages.slice(p + 4) : [])]
     async function preload() {
       for (const src of queue) {
         if (ctrl.signal.aborted) break
@@ -204,13 +231,15 @@ export default function Stand({
     }
     preload()
     return () => ctrl.abort()
-  }, [piece.id, scroll])
+  }, [bookmark, scroll])
   useEffect(() => {
     if (!bars) return
     const timer = window.setTimeout(
       () => {
         if (
-          !reader.current?.querySelector('button:focus-visible,input:focus-visible,select:focus-visible')
+          !reader.current?.querySelector(
+            'button:focus-visible,input:focus-visible,select:focus-visible,.read-part select:focus',
+          )
         ) {
           setBars(false)
           setHint(false)
@@ -246,7 +275,7 @@ export default function Stand({
       frame.removeEventListener('pointerdown', cancel)
       frame.removeEventListener('wheel', cancel)
     }
-  }, [scroll, two, zoom, piece.id])
+  }, [scroll, two, zoom, bookmark])
   useEffect(() => {
     pref('speed', String(speed))
     if (!auto || !scroll) return
@@ -358,20 +387,20 @@ export default function Stand({
         }}
       >
         {scroll ? (
-          <div className="roll" key={piece.id} style={{ width: zoom + '%' }}>
-            {piece.pages.map((src, i) => (
+          <div className="roll" key={bookmark} style={{ width: zoom + '%' }}>
+            {pages.map((src, i) => (
               <div key={src} data-page={i}>
                 <Sheet src={src} n={i + 1} />
               </div>
             ))}
           </div>
         ) : (
-          <div className="sheets" key={piece.id} style={{ width: zoom + '%', height: zoom + '%' }}>
+          <div className="sheets" key={bookmark} style={{ width: zoom + '%', height: zoom + '%' }}>
             <div
               className={'track' + (animate ? ' sliding' : '')}
               style={{ transform: 'translate3d(-' + p * (100 / visible) + '%,0,0)' }}
             >
-              {piece.pages.map((src, i) => (
+              {pages.map((src, i) => (
                 <div key={src} className="paper">
                   {Math.abs(i - p) <= 3 && <Sheet src={src} n={i + 1} />}
                 </div>
@@ -394,8 +423,32 @@ export default function Stand({
             </button>
             <div className="playing">
               <strong>{piece.title}</strong>
-              <small>{[piece.composer, piece.part].filter(Boolean).join(' · ')}</small>
+              <small>
+                {[piece.composer, parts.length === 1 && activePart.part]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </small>
             </div>
+            {parts.length > 1 && (
+              <label className="read-part">
+                <span>{activePart.part || 'Unnamed part'}</span>
+                {activePart.id === assignedId && <small>My part</small>}
+                <ChevronDown />
+                <select
+                  aria-label="Switch instrument part"
+                  value={activePart.id}
+                  onFocus={() => setAuto(false)}
+                  onChange={(e) => choosePart(e.target.value)}
+                >
+                  {parts.map((part) => (
+                    <option key={part.id} value={part.id}>
+                      {part.part || 'Unnamed part'}
+                      {part.id === assignedId ? ' · My part' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {playingSet && (
               <div className="progress">
                 <button title="Previous piece" disabled={!index} onClick={() => choose(index - 1)}>
@@ -495,7 +548,7 @@ export default function Stand({
                       setAuto(false)
                     }}
                   >
-                    {piece.pages.map((_, i) => (
+                    {pages.map((_, i) => (
                       <option value={i} key={i}>
                         Page {i + 1}
                       </option>

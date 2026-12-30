@@ -673,3 +673,135 @@
     padding: 0 6px;
   }
 }
+
+/* The active part owns the name field, upload target and page tray below it. */
+.part-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-bottom: -7px;
+}
+.part-heading,
+.part-fields,
+.mine-part {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.part-heading {
+  justify-content: space-between;
+}
+.part-heading h3 {
+  font-size: 1.06rem;
+  letter-spacing: -0.02em;
+}
+.part-heading .secondary,
+.part-fields .plain,
+.mine-part {
+  padding: 0 13px;
+  font-size: 0.9rem;
+  font-weight: 680;
+  gap: 7px;
+  white-space: nowrap;
+  min-height: 44px;
+}
+.part-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(143px, 1fr));
+  gap: 6px;
+  max-height: 141px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-margin-block: 84px;
+}
+.part-list button {
+  padding: 10px 13px;
+  background: var(--muted);
+  color: var(--ink);
+  border-radius: 10px;
+  text-align: left;
+  line-height: 1.4;
+  scroll-margin-block: 5px;
+}
+.part-list button:hover:not(:disabled) {
+  background: #e9e9ec;
+}
+.part-list button[aria-pressed='true'],
+.part-list button[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--ink);
+  color: white;
+}
+.part-list button:focus-visible {
+  outline-offset: -3px;
+}
+.part-list strong {
+  display: block;
+  font-size: 0.935rem;
+  font-weight: 710;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.part-list small {
+  display: block;
+  color: #58585f;
+  font-size: 0.8rem;
+  margin-top: 2px;
+  font-weight: 570;
+  font-variant-numeric: tabular-nums;
+}
+.part-list button[aria-pressed='true'] small {
+  color: #e0e0e3;
+}
+.part-fields .part-input {
+  flex: 1;
+  min-width: 0;
+}
+.part-fields .part-picker {
+  flex-shrink: 0;
+}
+.part-fields .icon-btn {
+  width: 44px;
+  height: 44px;
+  color: var(--gray);
+}
+.part-fields .icon-btn:hover:not(:disabled) {
+  color: var(--red);
+}
+.mine-part {
+  color: #22644e;
+}
+.discard h3 {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 550px) {
+  .part-heading h3 {
+    font-size: 1rem;
+  }
+  .part-heading .secondary {
+    padding: 0 10px;
+  }
+  .part-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .part-list button {
+    padding-inline: 10px;
+  }
+  .part-fields {
+    display: grid;
+    gap: 3px 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    margin-bottom: -5px;
+  }
+  .part-fields .part-input {
+    grid-column: 1 / -1;
+  }
+  .part-fields .plain,
+  .mine-part {
+    justify-self: start;
+    padding: 0 5px;
+  }
+  .discard .row-end {
+    flex-wrap: wrap;
+  }
+}

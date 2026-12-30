@@ -6,10 +6,19 @@ export interface Entry {
   added: number
   revision: number
 }
+export interface ScorePart {
+  id: string
+  part: string
+  pages: string[]
+}
 export interface Piece extends Entry {
   kind: 'piece'
   composer: string
+  // Keep the first part in its original fields so existing libraries need no migration.
   part: string
+  partId?: string
+  additionalParts?: ScorePart[]
+  assignedPartId?: string
   bands: string[]
   notes: string
   pages: string[]
@@ -25,6 +34,37 @@ export interface Setlist extends Entry {
 }
 export type RecordItem = Piece | Setlist
 export const samples = practice as Piece[]
+
+export function partsOf(p: Piece): ScorePart[] {
+  return [{ id: p.partId ?? 'main', part: p.part, pages: p.pages }, ...(p.additionalParts ?? [])]
+}
+
+export function assignedPart(p: Piece): ScorePart {
+  const parts = partsOf(p)
+  return parts.find((part) => part.id === p.assignedPartId) ?? parts[0]
+}
+
+export function partFor(p: Piece, id?: string): ScorePart {
+  return (id && partsOf(p).find((part) => part.id === id)) || assignedPart(p)
+}
+
+export function withParts(p: Piece, parts: ScorePart[], assignedId: string): Piece {
+  const [first, ...additionalParts] = parts
+  if (!first) throw new Error('Keep at least one part in this piece.')
+  return {
+    ...p,
+    partId: first.id,
+    part: first.part,
+    pages: first.pages,
+    additionalParts,
+    assignedPartId: parts.some((part) => part.id === assignedId) ? assignedId : first.id,
+  }
+}
+
+export function partBookmark(p: Piece, part: ScorePart) {
+  return part.id === 'main' ? p.id : p.id + ':' + part.id
+}
+
 // Store calendar dates without a time zone so they survive travel and DST changes.
 export function today() {
   const now = new Date()

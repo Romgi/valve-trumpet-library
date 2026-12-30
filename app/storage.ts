@@ -7,7 +7,8 @@ export const validSheet = /^[a-z0-9-]{1,60}\/[a-f0-9-]{36}\.jpg$/
 export const failure = (error: string, status = 400) => Response.json({ error }, { status })
 export async function remove(keys: string[]) {
   const paths = [...new Set(keys.filter((key) => validSheet.test(key)).map((key) => folder + key))]
-  if (paths.length) await del(paths)
+  // A multi-part score can contain many thousands of images.
+  for (let i = 0; i < paths.length; i += 500) await del(paths.slice(i, i + 500))
 }
 
 // Keep only the owner's edits. Null marks a deletion, including removed practice scores.
@@ -41,6 +42,14 @@ export async function saveRecord(item: RecordItem, deleting: boolean) {
       : samples.find((p) => p.id === item.id)
     if (previous === null || (previous?.revision ?? 0) !== item.revision) return null
     if (previous ? previous.kind !== item.kind : deleting) return null
+    // An older tab may know only the first part. Removing all extras requires an explicit [].
+    if (
+      previous?.kind === 'piece' &&
+      previous.additionalParts?.length &&
+      item.kind === 'piece' &&
+      !item.additionalParts
+    )
+      return null
     changes.set(item.id, deleting ? null : saved)
     try {
       await put(catalog, JSON.stringify([...changes]), {
