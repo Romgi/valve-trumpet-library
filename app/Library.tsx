@@ -41,6 +41,7 @@ import {
   dateLabel,
   today,
   plural,
+  RecordConflict,
   request,
   sample,
   type Piece,
@@ -56,6 +57,7 @@ import Metronome from './Metronome'
 import { Cover } from './Print'
 import { downloadPDF } from './media'
 import { indexParts } from './parts'
+import { submitRecord } from './changes'
 
 const sorts = [
   ['new', 'Recently added'],
@@ -77,7 +79,7 @@ type Panel =
   | { type: 'none' | 'account' | 'metro' | 'clear' | 'help' }
   | { type: 'piece'; p?: Piece; partId?: string }
   | { type: 'set'; s?: Setlist; p?: Piece }
-  | { type: 'details'; p: Piece; partId: string }
+  | { type: 'details'; id: string; partId: string }
   | { type: 'add'; p: Piece }
   | { type: 'delete'; item: RecordItem }
 const dotColors = ['#456fdb', '#ca5134', '#14866e', '#9659b7', '#db7a18', '#a85778']
@@ -149,6 +151,7 @@ export default function Library({
   const [panel, setPanel] = useState<Panel>({ type: 'none' })
   const [message, say] = useState('')
   const [busy, setBusy] = useState(false)
+  const running = useRef(false)
   const [err, setErr] = useState('')
   const [recent, setRecent] = useState<Record<string, { page: number; time: number }>>({})
   const [show, setShow] = useState<{
@@ -301,18 +304,21 @@ export default function Library({
   }, [show, panel.type, tab])
   useEffect(() => {
     if (panel.type !== 'none' || show || busy) return
-    const ctrl = new AbortController()
+    let active: AbortController | undefined
     const refresh = () => {
-      if (document.visibilityState === 'visible')
-        request<RecordItem[]>('/api/records', { signal: ctrl.signal })
-          .then((list) => {
-            if (!ctrl.signal.aborted) setData(list)
-          })
-          .catch(() => {})
+      active?.abort()
+      if (document.visibilityState !== 'visible') return
+      active = new AbortController()
+      const { signal } = active
+      request<RecordItem[]>('/api/records', { signal })
+        .then((list) => {
+          if (!signal.aborted) setData(list)
+        })
+        .catch(() => {})
     }
     document.addEventListener('visibilitychange', refresh)
     return () => {
-      ctrl.abort()
+      active?.abort()
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [panel, show, busy])
@@ -343,16 +349,28 @@ export default function Library({
     setShow({ pieces: sequence, index, start, initialPartId })
   }
   async function store(item: RecordItem, del = false) {
-    const saved = await request<RecordItem>('/api/records', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ item, del }),
-    })
-    setData((prev) => [...prev.filter((v) => v.id !== item.id), ...(del ? [] : [saved])])
-    return saved
+    // Editors retain the snapshot they opened with, even if a newer save arrives.
+    const base =
+      panel.type === 'piece'
+        ? panel.p
+        : panel.type === 'set'
+          ? panel.s
+          : data.find((v) => v.id === item.id)
+    try {
+      const saved = await submitRecord(item, del, base)
+      setData((prev) => [...prev.filter((v) => v.id !== item.id), ...(del ? [] : [saved])])
+      return saved
+    } catch (error) {
+      if (error instanceof RecordConflict && error.current.id === item.id) {
+        // Leave drafts in place. Reopening the piece will show the newer saved version.
+        setData((prev) => [...prev.filter((v) => v.id !== item.id), error.current])
+      }
+      throw error
+    }
   }
   async function run(job: () => Promise<unknown>) {
-    if (busy) return
+    if (busy || running.current) return
+    running.current = true
     setBusy(true)
     setErr('')
     try {
@@ -360,6 +378,7 @@ export default function Library({
     } catch (e) {
       panel.type === 'none' ? toast(errorText(e)) : setErr(errorText(e))
     } finally {
+      running.current = false
       setBusy(false)
     }
   }
@@ -376,8 +395,10 @@ export default function Library({
   function contents(s: Setlist) {
     return s.items.map((id) => pieces.find((p) => p.id === id)).filter((p): p is Piece => !!p)
   }
-  const details = panel.type === 'details' ? panel.p : undefined
-  const detailPart = panel.type === 'details' ? partFor(panel.p, panel.partId) : undefined
+  // Options can open while a favorite is saving. Always act on the latest saved piece.
+  const details = panel.type === 'details' ? pieces.find((p) => p.id === panel.id) : undefined
+  const detailPart =
+    details && panel.type === 'details' ? partFor(details, panel.partId) : undefined
   const last = details && detailPart ? recent[partBookmark(details, detailPart)]?.page || 0 : 0
   const multiple = !!details?.additionalParts?.length
   const none = tab === 'Setlists' ? !lists.length : !results.length
@@ -641,7 +662,7 @@ export default function Library({
                         className="more icon-btn"
                         aria-label={'Options for ' + p.title}
                         title="Piece details and options"
-                        onClick={() => pop({ type: 'details', p, partId: score.id })}
+                        onClick={() => pop({ type: 'details', id: p.id, partId: score.id })}
                       >
                         <Ellipsis size={22} />
                       </button>
@@ -650,6 +671,7 @@ export default function Library({
                         aria-pressed={p.favorite}
                         title={p.favorite ? 'Remove from favorites' : 'Add to favorites'}
                         aria-label={'Favorite ' + p.title}
+                        disabled={busy}
                         onClick={() => favorite(p)}
                       >
                         <Star size={18} fill={p.favorite ? 'currentColor' : 'none'} />
@@ -949,7 +971,7 @@ export default function Library({
           </div>
           {!!details.bands.length && <p className="caption">{details.bands.join(' · ')}</p>}
           {multiple && (
-            <div className="detail-parts">
+            <div className="detail-parts" inert={busy}>
               <Select
                 label="Selected instrument part"
                 icon={<Music2 size={18} />}
@@ -961,19 +983,13 @@ export default function Library({
                     plural(s.pages.length, 'page') +
                     (s.id === assignedPart(details).id ? ' · My part' : ''),
                 ])}
-                change={(id) => pop({ type: 'details', p: details, partId: id })}
+                change={(partId) => pop({ type: 'details', id: details.id, partId })}
               />
               {detailPart.id !== assignedPart(details).id && (
                 <button
                   className="plain"
                   disabled={busy}
-                  onClick={() =>
-                    run(async () => {
-                      const saved = await store({ ...details, assignedPartId: detailPart.id })
-                      if (saved.kind === 'piece')
-                        pop({ type: 'details', p: saved, partId: detailPart.id })
-                    })
-                  }
+                  onClick={() => run(() => store({ ...details, assignedPartId: detailPart.id }))}
                 >
                   <Check size={16} /> Set as my part
                 </button>
@@ -992,35 +1008,36 @@ export default function Library({
           </dl>
           {details.notes && <p className="notes">{details.notes}</p>}
           {sample(details.id) && <p className="caption">Practice arrangement · Example library</p>}
-          <button className="primary full" onClick={() => perform([details], 0, 0, detailPart.id)}>
+          <button
+            className="primary full"
+            disabled={busy}
+            onClick={() => perform([details], 0, 0, detailPart.id)}
+          >
             <Maximize size={19} />
             <span className="perform-part">Perform{multiple && ' ' + detailPart.part}</span>
           </button>
           <div className="action-list">
             <button
               disabled={busy || details.lastPlayed === today()}
-              onClick={() =>
-                run(async () => {
-                  const saved = await store({ ...details, lastPlayed: today() })
-                  if (saved.kind === 'piece')
-                    pop({ type: 'details', p: saved, partId: detailPart.id })
-                })
-              }
+              onClick={() => run(() => store({ ...details, lastPlayed: today() }))}
             >
               {details.lastPlayed === today() ? <Check /> : <CalendarCheck />}
               {details.lastPlayed === today() ? 'Played today' : 'Mark as played today'}
             </button>
             {last > 0 && last < detailPart.pages.length && (
-              <button onClick={() => perform([details], 0, last, detailPart.id)}>
+              <button disabled={busy} onClick={() => perform([details], 0, last, detailPart.id)}>
                 <BookOpen />
                 Resume on page {last + 1}
               </button>
             )}
-            <button onClick={() => pop({ type: 'piece', p: details, partId: detailPart.id })}>
+            <button
+              disabled={busy}
+              onClick={() => pop({ type: 'piece', p: details, partId: detailPart.id })}
+            >
               <Pencil />
               Edit piece and parts
             </button>
-            <button onClick={() => pop({ type: 'add', p: details })}>
+            <button disabled={busy} onClick={() => pop({ type: 'add', p: details })}>
               <ListMusic />
               Add to setlist
             </button>
@@ -1037,7 +1054,11 @@ export default function Library({
               <Download />
               {busy ? 'Working…' : multiple ? 'Download selected part as PDF' : 'Download PDF'}
             </button>
-            <button className="red" onClick={() => pop({ type: 'delete', item: details })}>
+            <button
+              className="red"
+              disabled={busy}
+              onClick={() => pop({ type: 'delete', item: details })}
+            >
               <Trash2 />
               Delete piece
             </button>
@@ -1048,7 +1069,7 @@ export default function Library({
       {panel.type === 'add' && (
         <Modal title="Add to setlist" close={close} busy={busy}>
           <div className="action-list">
-            <button onClick={() => pop({ type: 'set', p: panel.p })}>
+            <button disabled={busy} onClick={() => pop({ type: 'set', p: panel.p })}>
               <Plus />
               New setlist
             </button>

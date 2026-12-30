@@ -20,7 +20,10 @@ const blob = {
   BlobPreconditionFailedError,
   async get(key, options) {
     assert.equal(options.access, 'private')
-    if (key === catalog) assert.equal(options.useCache, false)
+    if (key === catalog) {
+      assert.equal(options.useCache, false)
+      assert.equal(options.headers['accept-encoding'], 'identity')
+    }
     const row = store.get(key)
     if (!row) return null
     return {
@@ -238,4 +241,132 @@ test('saves independent part scores, assignments and bookmarks and cleans up onl
   await ok(save(practice, true))
   assert.deepEqual([...store.keys()], [catalog])
   assert.deepEqual(await ok(records.GET()), samples.slice(1))
+})
+
+const { submitRecord } = load(path.join(root, 'app/changes'))
+function isolatedLibrary(t) {
+  env.VALVE_PRIVATE_PROJECT = 'enabled'
+  store.clear()
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    assert.equal(url, '/api/records')
+    return records.POST(new Request(endpoint + 'records', init))
+  })
+}
+
+test('new score, extra part and delete can each be retried after a lost response', async (t) => {
+  isolatedLibrary(t)
+  const id = 'new-score'
+  const draft = {
+    ...samples[0],
+    id,
+    title: 'New score',
+    part: 'Trumpet 1',
+    pages: [(await ok(upload(id))).key],
+    notes: 'Count carefully. '.repeat(300),
+  }
+  const created = await submitRecord(draft, false)
+  const version = generation
+  assert.deepEqual(await submitRecord(draft, false), created)
+  assert.equal(generation, version)
+  const second = { id: 'extra', part: 'Cornet 2', pages: [(await ok(upload(id))).key] }
+  const edit = withParts(created, [...partsOf(created), second], 'main')
+  const updated = await submitRecord(edit, false, created)
+  const savedVersion = generation
+  assert.deepEqual(await submitRecord(edit, false, created), updated)
+  assert.equal(generation, savedVersion)
+  const library = await ok(records.GET())
+  assert.deepEqual(
+    library.filter((p) => p.id === id),
+    [updated],
+  )
+  assert.deepEqual(partsOf(updated), [...partsOf(created), second])
+  assert.equal(assignedPart(updated).id, 'main')
+  await submitRecord(updated, true)
+  const deletedVersion = generation
+  await submitRecord(updated, true)
+  assert.equal(deletedVersion, generation)
+  await status(save(updated), 409)
+  assert.deepEqual([...store.keys()], [catalog])
+})
+
+test('adding parts preserves unrelated saves and refuses conflicting page edits or stale deletes', async (t) => {
+  isolatedLibrary(t)
+  const original = samples[0]
+  const id = original.id
+  const extra = { id: 'extra', part: 'Trumpet 2', pages: [(await ok(upload(id))).key] }
+  const draft = withParts(original, [...partsOf(original), extra], 'main')
+  await ok(save({ ...original, favorite: true, lastPlayed: '2026-12-30' }))
+  const combined = await submitRecord(draft, false, original)
+  assert.equal(combined.revision, 2)
+  assert.equal(combined.favorite, true)
+  assert.equal(combined.lastPlayed, '2026-12-30')
+  assert.deepEqual(combined.additionalParts, [extra])
+  await assert.rejects(submitRecord(draft, true, original), /newer version/)
+  const replacement = (await ok(upload(id))).key
+  const replaced = await ok(
+    save({ ...combined, additionalParts: [{ ...extra, pages: [replacement] }] }),
+  )
+  await status(download(extra.pages[0]), 404)
+  const changedScore = withParts(combined, partsOf(combined).slice(0, 1), 'main')
+  await assert.rejects(submitRecord(changedScore, false, combined), /newer version/)
+  const titleOnly = await submitRecord({ ...combined, title: 'New title' }, false, combined)
+  assert.deepEqual(titleOnly.additionalParts, replaced.additionalParts)
+  await status(download(replacement), 200)
+  const oldTab = { ...replaced, additionalParts: undefined }
+  await assert.rejects(submitRecord(oldTab, false, replaced), /newer version/)
+  assert.deepEqual(
+    (await ok(records.GET())).find((p) => p.id === id),
+    titleOnly,
+  )
+})
+
+test('an interrupted save cannot restore a part deleted after it was saved', async (t) => {
+  isolatedLibrary(t)
+  const original = samples[0]
+  const extra = { id: 'extra', part: 'Cornet 1', pages: [(await ok(upload(original.id))).key] }
+  const draft = withParts(original, [...partsOf(original), extra], 'main')
+  const saved = await ok(save(draft))
+  const removed = await ok(save(withParts(saved, partsOf(original), 'main')))
+  await status(download(extra.pages[0]), 404)
+  await assert.rejects(submitRecord(draft, false, original), /newer version/)
+  const edited = await submitRecord({ ...original, favorite: true }, false, original)
+  assert.deepEqual(edited, { ...removed, favorite: true, revision: removed.revision + 1 })
+})
+
+test('temporary catalog contention retries and never reports another device', async (t) => {
+  isolatedLibrary(t)
+  const draft = {
+    kind: 'set',
+    title: 'First set',
+    items: [],
+    id: 'test-set',
+    revision: 0,
+    added: 1,
+  }
+  const existing = await ok(save(draft))
+  const put = blob.put
+  let attempts = 0
+  t.mock.method(blob, 'put', (...args) => {
+    attempts++
+    if (attempts <= 2) throw new BlobPreconditionFailedError()
+    return put(...args)
+  })
+  const result = await ok(save({ ...existing, title: 'Renamed' }))
+  assert.equal(attempts, 3)
+  assert.equal(result.revision, 2)
+  const replay = await ok(save({ ...existing, title: 'Renamed' }))
+  assert.equal(attempts, 3)
+  assert.deepEqual(replay, result)
+  blob.put.mock.mockImplementation(() => {
+    throw new BlobPreconditionFailedError()
+  })
+  const warn = t.mock.method(console, 'warn', () => {})
+  const unavailable = await save({ ...result, title: 'One more edit' })
+  assert.equal(unavailable.status, 503)
+  assert.equal(warn.mock.callCount(), 1)
+  assert.match((await unavailable.json()).error, /try again without refreshing/)
+  assert.deepEqual(
+    (await ok(records.GET())).find((v) => v.id === result.id),
+    result,
+  )
 })

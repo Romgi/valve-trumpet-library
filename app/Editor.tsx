@@ -99,6 +99,7 @@ export default function Editor({
   const abort = useRef(new AbortController())
   const [task, setTask] = useState('')
   const [saving, setSaving] = useState(false)
+  const submitting = useRef(false)
   const [drag, setDrag] = useState(false)
   const [error, setError] = useState('')
   const [changed, dirty] = useState(false)
@@ -279,7 +280,7 @@ export default function Editor({
   }
   async function submit(e: React.FormEvent) {
     e.preventDefault()
-    if (task || saving) return
+    if (task || saving || submitting.current) return
     if (!p.title.trim()) return setError('Give the piece a title.')
     const names = new Set<string>()
     for (const [i, s] of scores.entries()) {
@@ -300,6 +301,7 @@ export default function Editor({
         return setError('Add a PDF or photo for ' + (s.part.trim() || 'this part') + '.')
       }
     }
+    submitting.current = true
     setSaving(true)
     setError('')
     try {
@@ -320,6 +322,7 @@ export default function Editor({
       setTask('Saving piece…')
       await save(withParts({ ...p, customCover, bands: appliedBands() }, uploaded, mine))
     } catch (e) {
+      submitting.current = false
       setError(errorText(e))
       setSaving(false)
       setTask('')

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ChevronUp, ChevronDown, Plus, X, Search } from 'lucide-react'
 import { Modal, errorText } from './Common'
 import { assignedPart, move, normalize, partsOf, type Piece, type Setlist } from './music'
@@ -18,6 +18,12 @@ export default function SetEditor({
   close: () => void
   save: (s: Setlist) => Promise<void>
 }) {
+  // Keep retries on the same record if the save response gets interrupted.
+  const [identity] = useState(() => ({
+    id: original?.id ?? crypto.randomUUID(),
+    added: original?.added ?? Date.now(),
+    revision: original?.revision ?? 0,
+  }))
   const [title, setTitle] = useState(original?.title || '')
   const [selected, setSelected] = useState(
     () =>
@@ -26,24 +32,27 @@ export default function SetEditor({
   )
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
+  const saving = useRef(false)
   const [error, setError] = useState('')
   async function submit(e: React.FormEvent) {
     e.preventDefault()
+    if (saving.current) return
     if (!title.trim() || !selected.length) {
       setError('Give your setlist a name and choose at least one piece.')
       return
     }
+    saving.current = true
     setBusy(true)
+    setError('')
     try {
       await save({
         kind: 'set',
-        id: original?.id || crypto.randomUUID(),
-        added: original?.added || Date.now(),
-        revision: original?.revision || 0,
+        ...identity,
         title,
         items: selected,
       })
     } catch (e) {
+      saving.current = false
       setError(errorText(e))
       setBusy(false)
     }
@@ -63,7 +72,7 @@ export default function SetEditor({
   return (
     <Modal wide title={original ? 'Edit setlist' : 'New setlist'} close={close} busy={busy}>
       <form onSubmit={submit}>
-        <div className="editor-body">
+        <div className="editor-body" inert={busy}>
           <label className="field">
             Setlist name
             <input

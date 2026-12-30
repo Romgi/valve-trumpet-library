@@ -91,8 +91,29 @@ export async function POST(req: Request) {
     if (error) return failure(error)
   }
   const result = await saveRecord(item, !!del)
-  if (!result)
-    return failure('This changed on another device. Refresh the library and try again.', 409)
+  if ('issue' in result) {
+    const name = item.kind === 'piece' ? 'piece' : 'setlist'
+    switch (result.issue) {
+      case 'busy':
+        return failure('The library is busy. Wait a moment and try again without refreshing.', 503)
+      case 'removed':
+        return failure('This ' + name + ' has already been removed from the library.', 409)
+      case 'incompatible':
+        return failure(
+          'This version of Valve can’t edit all the saved parts. Open the latest version of Valve.',
+          409,
+        )
+      case 'changed':
+        return Response.json(
+          {
+            error:
+              'A newer version of this ' + name + ' is saved. Reopen it to review the changes.',
+            current: result.current,
+          },
+          { status: 409, headers: { 'Cache-Control': 'private, no-store' } },
+        )
+    }
+  }
   const { previous, saved } = result
   if (previous?.kind === 'piece') {
     const next = new Set(del || saved.kind !== 'piece' ? [] : ownedFiles(saved))

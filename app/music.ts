@@ -105,11 +105,21 @@ export function move<T>(list: T[], from: number, to: number) {
   next.splice(to, 0, ...next.splice(from, 1))
   return next
 }
+export class RecordConflict extends Error {
+  current: RecordItem
+  constructor(message: string, current: RecordItem) {
+    super(message)
+    this.current = current
+  }
+}
+
 export async function request<T>(url: string, init: RequestInit) {
   const r = await fetch(url, { ...init, headers: { ...init.headers, 'X-Valve': 'library' } })
   if (r.redirected || !r.headers.get('content-type')?.includes('application/json'))
     throw Error('Couldn’t reach the library. Check your connection and sign-in, then try again.')
-  const data = (await r.json()) as T & { error?: string }
+  const data = (await r.json()) as T & { error?: string; current?: RecordItem }
+  if (r.status === 409 && data.error && data.current)
+    throw new RecordConflict(data.error, data.current)
   if (!r.ok) throw Error(data.error || 'Couldn’t save. Please try again.')
   return data
 }

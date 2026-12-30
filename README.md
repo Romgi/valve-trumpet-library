@@ -25,6 +25,8 @@ Valve uses Next.js with Node.js 24. Its access boundary is **Vercel Authenticati
 
 The eight removable practice pieces are bundled in `app/practice.json` and `public/scores`. Edits and setlists live in `music/catalog.json` in Blob. Uploaded pages and covers are private JPEG objects under each piece ID. Valve checks catalog versions on write to avoid silently replacing concurrent edits. A new store starts an independent library.
 
+If a save is interrupted, leave the editor open and tap Save again. Valve reuses uploaded pages and recognizes a repeat of the same save. Independent changes, such as adding a part while marking a piece as played, can be combined. If both edits changed the same field or score, Valve keeps the draft open and protects the saved version. Copy any unsaved changes you want to keep before closing the editor to review the saved version.
+
 ## Local development
 
 Use a separate private development Blob store with no personal data. Place its `BLOB_READ_WRITE_TOKEN` and `VALVE_PRIVATE_PROJECT=enabled` in an untracked `.env.local`. Use only a trusted machine and bind to loopback, since the Vercel login screen runs on the hosted platform.
