@@ -1,0 +1,151 @@
+[
+  {
+    "id": "practice-ode",
+    "title": "Ode to Joy",
+    "composer": "Ludwig van Beethoven",
+    "notes": "From Symphony No. 9. Begin with a warm, even sound. Keep the same pulse through the variations.",
+    "part": "B♭ Trumpet",
+    "pages": [
+      "/scores/ode-1.png",
+      "/scores/ode-2.png",
+      "/scores/ode-3.png"
+    ],
+    "kind": "piece",
+    "added": 100,
+    "revision": 0,
+    "cover": 0,
+    "bands": [
+      "Concert Band"
+    ],
+    "favorite": false
+  },
+  {
+    "id": "practice-rag",
+    "title": "The Entertainer",
+    "composer": "Scott Joplin",
+    "notes": "A short study on the opening strain. Tap both beats evenly under the syncopations and keep the accents light.",
+    "part": "B♭ Trumpet",
+    "pages": [
+      "/scores/rag-1.png"
+    ],
+    "kind": "piece",
+    "added": 99,
+    "revision": 0,
+    "cover": 1,
+    "bands": [
+      "Jazz Band"
+    ],
+    "favorite": true
+  },
+  {
+    "id": "practice-greensleeves",
+    "title": "Greensleeves",
+    "composer": "Traditional",
+    "notes": "An English air in D minor. Count two dotted-quarter beats per bar. Shape each four-bar phrase toward its high point.",
+    "part": "B♭ Trumpet",
+    "pages": [
+      "/scores/greensleeves-1.png",
+      "/scores/greensleeves-2.png"
+    ],
+    "kind": "piece",
+    "added": 98,
+    "revision": 0,
+    "cover": 2,
+    "bands": [
+      "Brass Ensemble"
+    ],
+    "favorite": false
+  },
+  {
+    "id": "practice-largo",
+    "title": "Largo",
+    "composer": "Antonín Dvořák",
+    "notes": "A lyrical study on the English horn theme from Symphony No. 9, From the New World. Let the melody sing without rushing the dotted rhythm.",
+    "part": "B♭ Trumpet",
+    "pages": [
+      "/scores/largo-1.png"
+    ],
+    "kind": "piece",
+    "added": 97,
+    "revision": 0,
+    "cover": 3,
+    "bands": [
+      "Concert Band"
+    ],
+    "favorite": false
+  },
+  {
+    "id": "practice-grace",
+    "title": "Amazing Grace",
+    "composer": "Traditional",
+    "notes": "The hymn tune New Britain. Carry a steady air stream through the long notes, especially in the quieter final verse.",
+    "part": "B♭ Trumpet",
+    "pages": [
+      "/scores/grace-1.png"
+    ],
+    "kind": "piece",
+    "added": 96,
+    "revision": 0,
+    "cover": 4,
+    "bands": [
+      "Brass Ensemble"
+    ],
+    "favorite": true
+  },
+  {
+    "id": "practice-saints",
+    "title": "When the Saints Go Marching In",
+    "composer": "Traditional",
+    "notes": "New Orleans standard. Swing the eighth notes on the second page. Leave space for each answer.",
+    "part": "B♭ Trumpet",
+    "pages": [
+      "/scores/saints-1.png",
+      "/scores/saints-2.png"
+    ],
+    "kind": "piece",
+    "added": 95,
+    "revision": 0,
+    "cover": 5,
+    "bands": [
+      "Jazz Band"
+    ],
+    "favorite": false
+  },
+  {
+    "id": "practice-minuet",
+    "title": "Minuet in G",
+    "composer": "Christian Petzold",
+    "notes": "A practice arrangement of the first strain from the Notebook for Anna Magdalena Bach. Let the second and third beats lift gently.",
+    "part": "B♭ Trumpet",
+    "pages": [
+      "/scores/minuet-1.png"
+    ],
+    "kind": "piece",
+    "added": 94,
+    "revision": 0,
+    "cover": 6,
+    "bands": [
+      "Concert Band"
+    ],
+    "favorite": false
+  },
+  {
+    "id": "practice-serenade",
+    "title": "Eine kleine Nachtmusik",
+    "composer": "Wolfgang Amadeus Mozart",
+    "notes": "A fanfare study on the opening of the Serenade in G, K. 525. Match the attack of the first note in each register. The second page moves the theme into D.",
+    "part": "B♭ Trumpet",
+    "pages": [
+      "/scores/serenade-1.png",
+      "/scores/serenade-2.png"
+    ],
+    "kind": "piece",
+    "added": 93,
+    "revision": 0,
+    "cover": 7,
+    "bands": [
+      "Brass Ensemble"
+    ],
+    "favorite": false
+  }
+]

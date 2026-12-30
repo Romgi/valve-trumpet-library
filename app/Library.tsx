@@ -1,0 +1,934 @@
+'use client'
+import { useEffect, useState, useRef } from 'react'
+import {
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
+  CalendarCheck,
+  CalendarDays,
+  BookOpen,
+  Check,
+  ChevronRight,
+  CircleHelp,
+  Ellipsis,
+  Download,
+  FileMusic,
+  Files,
+  LayoutGrid,
+  List,
+  ListMusic,
+  Maximize,
+  Metronome as Metro,
+  Pencil,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Star,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react'
+import {
+  imageURL,
+  normalize,
+  compareStrings,
+  compareDates,
+  dateLabel,
+  today,
+  plural,
+  request,
+  sample,
+  type Piece,
+  type RecordItem,
+  type Setlist,
+} from './music'
+import Stand, { enterFull } from './Stand'
+import { Modal, Select, errorText } from './Common'
+import Editor from './Editor'
+import SetEditor from './SetEditor'
+import Metronome from './Metronome'
+import { Cover } from './Print'
+import { downloadPDF } from './media'
+
+const sorts = [
+  ['new', 'Recently added'],
+  ['used', 'Recently opened'],
+  ['received', 'Date received · Newest first'],
+  ['received-asc', 'Date received · Oldest first'],
+  ['lastPlayed', 'Last played · Newest first'],
+  ['lastPlayed-asc', 'Last played · Oldest first'],
+  ['abc', 'Title A–Z'],
+  ['cba', 'Title Z–A'],
+  ['by', 'Composer'],
+  ['band', 'Band'],
+  ['pages', 'Most pages'],
+]
+const pages = ['Library', 'Favorites', 'Setlists'] as const
+type Tab = (typeof pages)[number]
+type Panel =
+  | { type: 'none' | 'account' | 'metro' | 'clear' | 'help' }
+  | { type: 'piece'; p?: Piece }
+  | { type: 'set'; s?: Setlist; p?: Piece }
+  | { type: 'details' | 'add'; p: Piece }
+  | { type: 'delete'; item: RecordItem }
+const dotColors = ['#456fdb', '#ca5134', '#14866e', '#9659b7', '#db7a18', '#a85778']
+function color(s: string) {
+  const common = ['Concert Band', 'Jazz Band', 'Brass Ensemble']
+  return dotColors[
+    common.includes(s) ? common.indexOf(s) : [...s].reduce((a, b) => a + b.charCodeAt(0), 0) % 6
+  ]
+}
+
+export default function Library({
+  initial,
+  name,
+  initials,
+}: {
+  initial: RecordItem[]
+  name: string
+  initials: string
+}) {
+  const [data, setData] = useState(initial)
+  const [tab, setTab] = useState<Tab>('Library')
+  const [search, setSearch] = useState('')
+  const [field, setField] = useState('All')
+  const [composer, setComposer] = useState('')
+  const [band, setBand] = useState('')
+  const [sort, setSort] = useState('new')
+  const [grid, setGrid] = useState(true)
+  const [filters, setFilters] = useState(false)
+  const [panel, setPanel] = useState<Panel>({ type: 'none' })
+  const [message, say] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [recent, setRecent] = useState<Record<string, { page: number; time: number }>>({})
+  const [show, setShow] = useState<{ pieces: Piece[]; index: number; start: number } | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const filterBox = useRef<HTMLDivElement>(null)
+  const toastTimeout = useRef<number>(0)
+  const pop = (v: Panel) => {
+    setPanel(v)
+    setErr('')
+    setFilters(false)
+  }
+  const close = () => pop({ type: 'none' })
+  function toast(text: string) {
+    window.clearTimeout(toastTimeout.current)
+    say(text)
+    toastTimeout.current = window.setTimeout(() => say(''), 3200)
+  }
+  function reset() {
+    setSearch('')
+    setBand('')
+    setField('All')
+    setComposer('')
+    setFilters(false)
+  }
+  function navigate(next: Tab) {
+    reset()
+    setTab(next)
+    window.scrollTo(0, 0)
+  }
+  const pieces = data.filter((v): v is Piece => v.kind === 'piece')
+  const dateField = sort.startsWith('received')
+    ? 'received'
+    : sort.startsWith('lastPlayed')
+      ? 'lastPlayed'
+      : null
+  const dateHeading =
+    dateField === 'received' ? 'Date received' : dateField === 'lastPlayed' ? 'Last played' : undefined
+  const oldestFirst = sort.endsWith('-asc')
+  const lists = data.filter((v): v is Setlist => v.kind === 'set').sort((a, b) => b.added - a.added)
+  const practice = pieces.filter((p) => sample(p.id))
+  const bands = Array.from(new Set(pieces.flatMap((p) => p.bands))).sort(compareStrings)
+  const composers = Array.from(new Set(pieces.map((p) => p.composer).filter(Boolean))).sort(
+    compareStrings,
+  )
+  const results = pieces
+    .filter((p) => {
+      if (tab === 'Favorites' && !p.favorite) return false
+      if (band && (band === '__none' ? p.bands.length !== 0 : !p.bands.includes(band))) return false
+      if (composer && composer !== p.composer) return false
+      const haystack = normalize(
+        field === 'Title'
+          ? p.title
+          : field === 'Composer'
+            ? p.composer
+            : [p.title, p.composer, p.part, ...p.bands].join(' '),
+      )
+      return normalize(search)
+        .split(/\s+/)
+        .every((w) => haystack.includes(w))
+    })
+    .sort((a, b) => {
+      const title = compareStrings(a.title, b.title)
+      if (dateField) return compareDates(a[dateField], b[dateField], oldestFirst) || title
+      switch (sort) {
+        case 'abc':
+          return title
+        case 'cba':
+          return -title
+        case 'by':
+          return compareStrings(a.composer || '￿', b.composer || '￿') || title
+        case 'band':
+          return compareStrings(a.bands.join(' ') || '￿', b.bands.join(' ') || '￿') || title
+        case 'used':
+          return (recent[b.id]?.time || 0) - (recent[a.id]?.time || 0) || b.added - a.added
+        case 'pages':
+          return b.pages.length - a.pages.length || title
+        default:
+          return b.added - a.added
+      }
+    })
+  const filtered = !!(band || search || composer || field !== 'All')
+  useEffect(() => {
+    try {
+      setGrid(localStorage.getItem('valve-layout') !== 'list')
+      setSort(localStorage.getItem('valve-sort') || 'new')
+      setRecent(JSON.parse(localStorage.getItem('valve-recent') || '{}'))
+    } catch {}
+    return () => clearTimeout(toastTimeout.current)
+  }, [])
+  useEffect(() => {
+    function outside(e: PointerEvent) {
+      if (!filterBox.current?.contains(e.target as Node)) setFilters(false)
+    }
+    function shortcuts(e: KeyboardEvent) {
+      if (show || panel.type !== 'none') return
+      if (e.key === 'Escape') {
+        setFilters(false)
+        return
+      }
+      if (tab === 'Setlists') return
+      if (
+        (e.key === '/' && !(e.target instanceof HTMLInputElement)) ||
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')
+      ) {
+        e.preventDefault()
+        searchRef.current?.focus()
+        searchRef.current?.select()
+      }
+    }
+    window.addEventListener('pointerdown', outside)
+    window.addEventListener('keydown', shortcuts)
+    return () => {
+      window.removeEventListener('pointerdown', outside)
+      window.removeEventListener('keydown', shortcuts)
+    }
+  }, [show, panel.type, tab])
+  useEffect(() => {
+    if (panel.type !== 'none' || show || busy) return
+    const ctrl = new AbortController()
+    const refresh = () => {
+      if (document.visibilityState === 'visible')
+        request<RecordItem[]>('/api/records', { signal: ctrl.signal })
+          .then((list) => {
+            if (!ctrl.signal.aborted) setData(list)
+          })
+          .catch(() => {})
+    }
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      ctrl.abort()
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [panel, show, busy])
+  function layout(g: boolean) {
+    setGrid(g)
+    try {
+      localStorage.setItem('valve-layout', g ? 'grid' : 'list')
+    } catch {}
+  }
+  function remember(id: string, n: number) {
+    setRecent((prev) => {
+      const next = { ...prev, [id]: { page: n, time: Date.now() } }
+      try {
+        localStorage.setItem('valve-recent', JSON.stringify(next))
+      } catch {}
+      return next
+    })
+  }
+  function perform(sequence: Piece[], index = 0, start = 0) {
+    close()
+    say('')
+    enterFull()
+    setShow({ pieces: sequence, index, start })
+  }
+  async function store(item: RecordItem, del = false) {
+    const saved = await request<RecordItem>('/api/records', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ item, del }),
+    })
+    setData((prev) => [...prev.filter((v) => v.id !== item.id), ...(del ? [] : [saved])])
+    return saved
+  }
+  async function run(job: () => Promise<unknown>) {
+    if (busy) return
+    setBusy(true)
+    setErr('')
+    try {
+      await job()
+    } catch (e) {
+      panel.type === 'none' ? toast(errorText(e)) : setErr(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  function favorite(p: Piece) {
+    run(async () => {
+      await store({ ...p, favorite: !p.favorite })
+      if (tab === 'Favorites') toast('Removed from favorites')
+    })
+  }
+  function add() {
+    if (tab === 'Setlists' && pieces.length) pop({ type: 'set' })
+    else pop({ type: 'piece' })
+  }
+  function contents(s: Setlist) {
+    return s.items.map((id) => pieces.find((p) => p.id === id)).filter((p): p is Piece => !!p)
+  }
+  const details = panel.type === 'details' ? panel.p : undefined
+  const last = details ? recent[details.id]?.page || 0 : 0
+  const none = tab === 'Setlists' ? !lists.length : !results.length
+  const deleteItem = panel.type === 'delete' ? panel.item : undefined
+  const filterOptions = [
+    ['', 'All bands'],
+    ...bands.map((b) => [b, b]),
+    ...(pieces.some((p) => !p.bands.length) ? [['__none', 'No band']] : []),
+  ]
+  return (
+    <>
+      <div inert={!!show} className="library">
+        <header className="top">
+          <div className="wrap">
+            <button className="brand" onClick={() => navigate('Library')} aria-label="Valve home">
+              <img alt="" src="/favicon.svg" />
+              Valve
+            </button>
+            <nav aria-label="Music">
+              {pages.map((t) => (
+                <button
+                  key={t}
+                  aria-current={tab === t ? 'page' : undefined}
+                  onClick={() => navigate(t)}
+                >
+                  {t}
+                </button>
+              ))}
+            </nav>
+            <div className="utilities">
+              <button
+                className="icon-btn"
+                title="Metronome"
+                aria-label="Metronome"
+                onClick={() => pop({ type: 'metro' })}
+              >
+                <Metro />
+              </button>
+              <button
+                className="icon-btn help"
+                aria-label="Reader help"
+                title="Reader help"
+                onClick={() => pop({ type: 'help' })}
+              >
+                <CircleHelp />
+              </button>
+              <button
+                className="profile"
+                title="Library settings"
+                aria-label="Library settings"
+                onClick={() => pop({ type: 'account' })}
+              >
+                {initials || 'V'}
+              </button>
+            </div>
+          </div>
+        </header>
+        <main className="wrap">
+          <div className="title-row">
+            <h1>{tab === 'Library' ? 'Music library' : tab}</h1>
+            <button className="primary add-piece" onClick={add}>
+              <Plus size={21} />
+              {tab === 'Setlists' && pieces.length ? 'New setlist' : 'Add piece'}
+            </button>
+          </div>
+          {tab !== 'Setlists' && (
+            <>
+              <div className="toolbar">
+                <div className="search" ref={filterBox}>
+                  <Search size={21} />
+                  <input
+                    type="search"
+                    ref={searchRef}
+                    value={search}
+                    aria-label="Search music"
+                    placeholder={
+                      field === 'All'
+                        ? 'Search by piece or composer'
+                        : field === 'Title'
+                          ? 'Search by piece title'
+                          : 'Search by composer'
+                    }
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                  {search && (
+                    <button
+                      className="icon-btn"
+                      aria-label="Clear search"
+                      onClick={() => {
+                        setSearch('')
+                        searchRef.current?.focus()
+                      }}
+                    >
+                      <X size={17} />
+                    </button>
+                  )}
+                  <button
+                    className="search-options icon-btn"
+                    title="Search options"
+                    aria-label="Search options"
+                    aria-expanded={filters}
+                    data-active={field !== 'All' || !!composer}
+                    onClick={() => setFilters((s) => !s)}
+                  >
+                    <SlidersHorizontal size={18} />
+                  </button>
+                  {filters && (
+                    <div className="filter-menu">
+                      <strong>Search in</strong>
+                      <div className="switch">
+                        {['All', 'Title', 'Composer'].map((x) => (
+                          <button key={x} aria-pressed={field === x} onClick={() => setField(x)}>
+                            {x}
+                          </button>
+                        ))}
+                      </div>
+                      <strong>Composer</strong>
+                      <Select
+                        value={composer}
+                        options={[['', 'All composers'], ...composers.map((c) => [c, c])]}
+                        label="Filter by composer"
+                        change={setComposer}
+                      />
+                      <div className="row-end">
+                        <button
+                          className="plain"
+                          onClick={() => {
+                            setComposer('')
+                            setField('All')
+                          }}
+                        >
+                          Reset
+                        </button>
+                        <button
+                          className="primary"
+                          onClick={() => {
+                            setFilters(false)
+                            searchRef.current?.focus()
+                          }}
+                        >
+                          Done
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <Select
+                  label="Filter by band"
+                  icon={<Users size={19} />}
+                  value={band}
+                  change={setBand}
+                  options={filterOptions}
+                />
+                <Select
+                  label="Sort music"
+                  icon={
+                    oldestFirst ? <ArrowUpNarrowWide size={19} /> : <ArrowDownWideNarrow size={19} />
+                  }
+                  compact={dateField === 'received' ? 'Received' : dateHeading}
+                  value={sort}
+                  change={(v) => {
+                    setSort(v)
+                    try {
+                      localStorage.setItem('valve-sort', v)
+                    } catch {}
+                  }}
+                  options={sorts}
+                />
+                <div className="switch views">
+                  <button
+                    title="Grid view"
+                    aria-label="Grid view"
+                    aria-pressed={grid}
+                    onClick={() => layout(true)}
+                  >
+                    <LayoutGrid size={19} />
+                  </button>
+                  <button
+                    title="List view"
+                    aria-label="List view"
+                    aria-pressed={!grid}
+                    onClick={() => layout(false)}
+                  >
+                    <List size={21} />
+                  </button>
+                </div>
+              </div>
+              {filtered && (
+                <div className="result-bar">
+                  <span role="status">
+                    {plural(results.length, 'piece')}
+                    {composer ? ' by ' + composer : ''}
+                  </span>
+                  <button onClick={reset}>
+                    Clear filters <X size={15} />
+                  </button>
+                </div>
+              )}
+              {results.length > 0 && (
+                <div className={(grid ? 'gallery' : 'rows') + (dateField ? ' dated' : '')}>
+                  {!grid && (
+                    <div className="columns">
+                      <span>Piece</span>
+                      <span>Composer</span>
+                      <span>Band</span>
+                      <span>Pages</span>
+                      {dateHeading && <span>{dateHeading}</span>}
+                    </div>
+                  )}
+                  {results.map((p) => (
+                    <article className="entry" key={p.id}>
+                      <button
+                        className="play"
+                        aria-label={'Perform ' + p.title}
+                        title={'Perform ' + p.title}
+                        onClick={() => perform([p])}
+                      >
+                        <span className="cover">
+                          <Cover piece={p} />
+                          <span className="perform-hint">
+                            <Maximize size={16} />
+                            Perform
+                          </span>
+                        </span>
+                        <strong>{p.title}</strong>
+                        <span className="byline">{p.composer || 'Unknown composer'}</span>
+                      </button>
+                      <button
+                        className="more icon-btn"
+                        aria-label={'Options for ' + p.title}
+                        title="Piece details and options"
+                        onClick={() => pop({ type: 'details', p })}
+                      >
+                        <Ellipsis size={22} />
+                      </button>
+                      <button
+                        className="star icon-btn"
+                        aria-pressed={p.favorite}
+                        title={p.favorite ? 'Remove from favorites' : 'Add to favorites'}
+                        aria-label={'Favorite ' + p.title}
+                        onClick={() => favorite(p)}
+                      >
+                        <Star size={18} fill={p.favorite ? 'currentColor' : 'none'} />
+                      </button>
+                      <div className="meta">
+                        {!p.bands.length ? (
+                          <span>No band</span>
+                        ) : (
+                          <button
+                            className="band"
+                            title={p.bands.join(', ')}
+                            onClick={() => setBand(band === p.bands[0] ? '' : p.bands[0])}
+                          >
+                            <i style={{ background: color(p.bands[0]) }} />
+                            <span>{p.bands[0]}</span>
+                            {p.bands.length > 1 && <em>+{p.bands.length - 1}</em>}
+                          </button>
+                        )}
+                        <span className="count">
+                          <Files size={15} />
+                          {grid ? plural(p.pages.length, 'page') : p.pages.length}
+                        </span>
+                      </div>
+                      {dateField && (
+                        <div className="catalog-date">
+                          {p[dateField] && (
+                            <span>
+                              {dateField === 'received' ? (
+                                <CalendarDays size={15} />
+                              ) : (
+                                <CalendarCheck size={15} />
+                              )}
+                              {dateField === 'received' ? 'Received' : 'Last played'}
+                            </span>
+                          )}
+                          {p[dateField] ? (
+                            <time dateTime={p[dateField]}>{dateLabel(p[dateField])}</time>
+                          ) : (
+                            <em>No date set</em>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+          {tab === 'Setlists' &&
+            lists.map((s) => {
+              const seq = contents(s)
+              return (
+                <section className="set" key={s.id}>
+                  <div className="set-heading">
+                    <h2>{s.title}</h2>
+                    <button
+                      className="icon-btn"
+                      title="Edit setlist"
+                      aria-label="Edit setlist"
+                      onClick={() => pop({ type: 'set', s })}
+                    >
+                      <Pencil size={19} />
+                    </button>
+                    <button
+                      className="icon-btn"
+                      title="Delete setlist"
+                      aria-label="Delete setlist"
+                      onClick={() => pop({ type: 'delete', item: s })}
+                    >
+                      <Trash2 size={19} />
+                    </button>
+                    <button className="secondary" disabled={!seq.length} onClick={() => perform(seq)}>
+                      <Maximize size={17} />
+                      Perform
+                    </button>
+                  </div>
+                  {seq.map((p, i) => (
+                    <button key={p.id} className="set-edit add" onClick={() => perform(seq, i)}>
+                      <span>{i + 1}</span>
+                      <Cover piece={p} />
+                      <strong>
+                        {p.title}
+                        <small>{p.composer}</small>
+                      </strong>
+                      <span>{plural(p.pages.length, 'page')}</span>
+                      <ChevronRight />
+                    </button>
+                  ))}
+                  {!seq.length && <p>Edit the setlist to add music.</p>}
+                </section>
+              )
+            })}
+          {none && (
+            <section className="empty">
+              {tab === 'Setlists' ? (
+                <ListMusic />
+              ) : filtered ? (
+                <Search />
+              ) : tab === 'Favorites' ? (
+                <Star />
+              ) : (
+                <FileMusic />
+              )}
+              <h2>
+                {tab === 'Setlists'
+                  ? 'Plan your next performance'
+                  : filtered
+                    ? 'No matching pieces'
+                    : tab === 'Favorites'
+                      ? 'No favorites yet'
+                      : 'Add your first piece'}
+              </h2>
+              <p>
+                {tab === 'Setlists'
+                  ? 'Put your music in concert order and play through the set without returning to the library.'
+                  : filtered
+                    ? 'Try another title, composer or band.'
+                    : tab === 'Favorites'
+                      ? 'Star a piece in your library to keep it here.'
+                      : 'Combine PDFs and photos into a single trumpet part.'}
+              </p>
+              <button
+                className="secondary"
+                onClick={() =>
+                  tab === 'Setlists'
+                    ? add()
+                    : filtered
+                      ? reset()
+                      : tab === 'Favorites'
+                        ? navigate('Library')
+                        : add()
+                }
+              >
+                {tab === 'Setlists'
+                  ? pieces.length
+                    ? 'Create setlist'
+                    : 'Add music'
+                  : filtered
+                    ? 'Clear filters'
+                    : tab === 'Favorites'
+                      ? 'Browse library'
+                      : 'Choose files'}
+              </button>
+            </section>
+          )}
+          {!!practice.length && tab === 'Library' && !filtered && (
+            <footer>
+              <span>Includes {plural(practice.length, 'practice arrangement')} with example bands.</span>
+              <button onClick={() => pop({ type: 'clear' })}>Remove examples</button>
+            </footer>
+          )}
+        </main>
+      </div>
+      {panel.type === 'piece' && (
+        <Editor
+          original={panel.p}
+          save={async (p) => {
+            await store(p)
+            navigate('Library')
+            close()
+            toast(panel.p ? 'Changes saved' : 'Piece added to your library')
+          }}
+          close={close}
+          bands={bands}
+          composers={composers}
+          nextCover={pieces.length % 16}
+        />
+      )}
+      {panel.type === 'set' && (
+        <SetEditor
+          original={panel.s}
+          include={panel.p}
+          pieces={pieces}
+          close={close}
+          save={async (s) => {
+            await store(s)
+            navigate('Setlists')
+            close()
+            toast('Setlist saved')
+          }}
+        />
+      )}
+      {panel.type === 'metro' && (
+        <Modal title="Metronome" close={close}>
+          <Metronome />
+        </Modal>
+      )}
+      {panel.type === 'help' && (
+        <Modal title="Playing from a stand" close={close}>
+          <div className="prose">
+            <h3>Open a piece</h3>
+            <p>
+              Tap the cover or title. The score fills the screen. Tap the center to hide or show the
+              controls.
+            </p>
+            <h3>Turn a page</h3>
+            <p>
+              Tap the right or left edge, swipe sideways, or use the arrow keys. Pedals that send arrow
+              keys, Page Up or Page Down work too.
+            </p>
+            <h3>Two pages</h3>
+            <p>
+              Turn your tablet sideways. Choose Two pages to keep the right page in sight as it slides to
+              the left.
+            </p>
+            <h3>Scroll</h3>
+            <p>
+              Drag to move through the part, or start auto-scroll and adjust the speed. Touch the music
+              to pause.
+            </p>
+            <h3>Find your place</h3>
+            <p>
+              Tap the page count to jump. Use a piece’s options to resume your last page on this device.
+              In a setlist, turning past the end opens the next piece.
+            </p>
+            <h3>Before a performance</h3>
+            <p>
+              Open the music while connected. The reader asks supported devices to stay awake. For a
+              backup, use Download PDF in the piece options.
+            </p>
+          </div>
+        </Modal>
+      )}
+      {panel.type === 'account' && (
+        <Modal title="Library settings" close={close}>
+          <p className="identity">Library owner · {name}</p>
+          <div className="action-list">
+            <button onClick={() => pop({ type: 'help' })}>
+              <CircleHelp />
+              Performance controls
+            </button>
+            <button onClick={() => pop({ type: 'metro' })}>
+              <Metro />
+              Metronome
+            </button>
+            {practice.length > 0 && (
+              <button onClick={() => pop({ type: 'clear' })}>
+                <Trash2 />
+                Remove practice arrangements
+              </button>
+            )}
+          </div>
+          <p className="caption">
+            Your music and setlists are stored in your private Vercel project. Reading preferences and the last page
+            you opened stay on this device.
+          </p>
+        </Modal>
+      )}
+      {details && (
+        <Modal title="Piece details" close={close} busy={busy}>
+          <div className="identity piece-summary">
+            <Cover piece={details} />
+            <div>
+              <h3>{details.title}</h3>
+              <p>{details.composer}</p>
+              <small>
+                {[details.part, plural(details.pages.length, 'page')].filter(Boolean).join(' · ')}
+              </small>
+            </div>
+          </div>
+          {!!details.bands.length && <p className="caption">{details.bands.join(' · ')}</p>}
+          <dl className="piece-dates">
+            <div>
+              <dt>Date received</dt>
+              <dd>{dateLabel(details.received)}</dd>
+            </div>
+            <div>
+              <dt>Last played</dt>
+              <dd>{dateLabel(details.lastPlayed)}</dd>
+            </div>
+          </dl>
+          {details.notes && <p className="notes">{details.notes}</p>}
+          {sample(details.id) && <p className="caption">Practice arrangement · Example library</p>}
+          <button className="primary full" onClick={() => perform([details])}>
+            <Maximize size={19} />
+            Perform
+          </button>
+          <div className="action-list">
+            <button
+              disabled={busy || details.lastPlayed === today()}
+              onClick={() =>
+                run(async () => {
+                  const saved = await store({ ...details, lastPlayed: today() })
+                  if (saved.kind === 'piece') pop({ type: 'details', p: saved })
+                })
+              }
+            >
+              {details.lastPlayed === today() ? <Check /> : <CalendarCheck />}
+              {details.lastPlayed === today() ? 'Played today' : 'Mark as played today'}
+            </button>
+            {last > 0 && last < details.pages.length && (
+              <button onClick={() => perform([details], 0, last)}>
+                <BookOpen />
+                Resume on page {last + 1}
+              </button>
+            )}
+            <button onClick={() => pop({ type: 'piece', p: details })}>
+              <Pencil />
+              Edit piece and pages
+            </button>
+            <button onClick={() => pop({ type: 'add', p: details })}>
+              <ListMusic />
+              Add to setlist
+            </button>
+            <button
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await downloadPDF(details.title, details.pages.map(imageURL))
+                  close()
+                })
+              }
+            >
+              <Download />
+              {busy ? 'Preparing PDF…' : 'Download PDF'}
+            </button>
+            <button className="red" onClick={() => pop({ type: 'delete', item: details })}>
+              <Trash2 />
+              Delete piece
+            </button>
+          </div>
+          {err && <p role="alert">{err}</p>}
+        </Modal>
+      )}
+      {panel.type === 'add' && (
+        <Modal title="Add to setlist" close={close} busy={busy}>
+          <div className="action-list">
+            <button onClick={() => pop({ type: 'set', p: panel.p })}>
+              <Plus />
+              New setlist
+            </button>
+            {lists.map((s) => (
+              <button
+                disabled={busy || s.items.includes(panel.p.id)}
+                key={s.id}
+                onClick={() =>
+                  run(async () => {
+                    await store({ ...s, items: [...s.items, panel.p.id] })
+                    close()
+                    toast('Added to ' + s.title)
+                  })
+                }
+              >
+                {s.items.includes(panel.p.id) ? <Check /> : <ListMusic />}
+                {s.title}
+              </button>
+            ))}
+          </div>
+          {err && <p role="alert">{err}</p>}
+        </Modal>
+      )}
+      {(deleteItem || panel.type === 'clear') && (
+        <Modal
+          title={
+            deleteItem
+              ? deleteItem.kind === 'set'
+                ? 'Delete setlist?'
+                : 'Delete piece?'
+              : 'Remove examples?'
+          }
+          close={close}
+          busy={busy}
+        >
+          <p className="confirm">
+            {deleteItem
+              ? deleteItem.kind === 'set'
+                ? 'Delete “' + deleteItem.title + '”? All of its pieces will stay in the library.'
+                : '“' +
+                  deleteItem.title +
+                  '” and its pages will be removed from your library and setlists. This can’t be undone.'
+              : 'Remove all ' +
+                practice.length +
+                ' practice arrangements, including any changes you made to them? Pieces you created will stay in your library.'}
+          </p>
+          {err && <p role="alert">{err}</p>}
+          <div className="row-end">
+            <button className="secondary" disabled={busy} onClick={close}>
+              Cancel
+            </button>
+            <button
+              className="danger"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  for (const item of deleteItem ? [deleteItem] : practice) await store(item, true)
+                  reset()
+                  close()
+                  toast(deleteItem ? 'Deleted' : 'Examples removed')
+                })
+              }
+            >
+              {busy ? 'Removing…' : deleteItem ? 'Delete' : 'Remove examples'}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {show && <Stand show={show} close={() => setShow(null)} remember={remember} />}
+      {message && (
+        <output className="toast" onClick={() => say('')}>
+          {message}
+        </output>
+      )}
+    </>
+  )
+}

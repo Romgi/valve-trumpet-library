@@ -1,0 +1,162 @@
+import { useState } from 'react'
+import { ChevronUp, ChevronDown, Plus, X, Search } from 'lucide-react'
+import { Modal, errorText } from './Common'
+import { move, normalize, type Piece, type Setlist } from './music'
+import { Cover } from './Print'
+
+export default function SetEditor({
+  original,
+  pieces,
+  include,
+  close,
+  save,
+}: {
+  original?: Setlist
+  pieces: Piece[]
+  include?: Piece
+  close: () => void
+  save: (s: Setlist) => Promise<void>
+}) {
+  const [title, setTitle] = useState(original?.title || '')
+  const [selected, setSelected] = useState(
+    () =>
+      original?.items.filter((id) => pieces.some((p) => p.id === id)) || (include ? [include.id] : []),
+  )
+  const [query, setQuery] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!title.trim() || !selected.length) {
+      setError('Give your setlist a name and choose at least one piece.')
+      return
+    }
+    setBusy(true)
+    try {
+      await save({
+        kind: 'set',
+        id: original?.id || crypto.randomUUID(),
+        added: original?.added || Date.now(),
+        revision: original?.revision || 0,
+        title,
+        items: selected,
+      })
+    } catch (e) {
+      setError(errorText(e))
+      setBusy(false)
+    }
+  }
+  const matches = pieces.filter(
+    (p) =>
+      !selected.includes(p.id) &&
+      normalize([p.title, p.composer, ...p.bands].join(' ')).includes(normalize(query)),
+  )
+  return (
+    <Modal wide title={original ? 'Edit setlist' : 'New setlist'} close={close} busy={busy}>
+      <form onSubmit={submit}>
+        <div className="editor-body">
+          <label className="field">
+            Setlist name
+            <input
+              required
+              value={title}
+              maxLength={220}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Spring concert"
+            />
+          </label>
+          {selected.length > 0 && (
+            <div className="set-section">
+              <h3>Playing order</h3>
+              {selected.map((id, i) => {
+                const p = pieces.find((p) => p.id === id)!
+                return (
+                  <div className="set-edit" key={id}>
+                    <span>{i + 1}</span>
+                    <Cover piece={p} />
+                    <strong>{p.title}</strong>
+                    <button
+                      className="icon-btn"
+                      type="button"
+                      aria-label="Move up"
+                      disabled={!i}
+                      onClick={() => setSelected(move(selected, i, i - 1))}
+                    >
+                      <ChevronUp />
+                    </button>
+                    <button
+                      className="icon-btn"
+                      type="button"
+                      aria-label="Move down"
+                      disabled={i === selected.length - 1}
+                      onClick={() => setSelected(move(selected, i, i + 1))}
+                    >
+                      <ChevronDown />
+                    </button>
+                    <button
+                      className="icon-btn"
+                      type="button"
+                      aria-label={'Remove ' + p.title}
+                      onClick={() => setSelected(selected.filter((v) => v !== id))}
+                    >
+                      <X />
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          <div className="set-section">
+            <h3>Add music</h3>
+            <label className="search">
+              <Search />
+              <input
+                aria-label="Search pieces"
+                value={query}
+                placeholder="Search pieces"
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.preventDefault()
+                }}
+              />
+            </label>
+            {matches.map((p) => (
+              <button
+                type="button"
+                key={p.id}
+                className="set-edit add"
+                onClick={() => {
+                  setSelected([...selected, p.id])
+                  setQuery('')
+                }}
+              >
+                <Cover piece={p} />
+                <strong>
+                  {p.title}
+                  <small>{p.composer}</small>
+                </strong>
+                <Plus />
+              </button>
+            ))}
+            {!matches.length && (
+              <p>
+                {pieces.length === selected.length
+                  ? 'All library pieces selected.'
+                  : 'No matching pieces.'}
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="dialog-footer">
+          {error && <span role="alert">{error}</span>}
+          <button type="button" className="secondary" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+          <button className="primary" disabled={busy}>
+            Save setlist
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}

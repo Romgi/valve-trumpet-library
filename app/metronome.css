@@ -1,0 +1,158 @@
+.metro {
+  width: 100%;
+  color: #19191b;
+  font-variant-numeric: tabular-nums;
+}
+.metro button,
+.metro select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  border: 1px solid #e5e5e5;
+  border-radius: 10px;
+  color: inherit;
+  background: #fff;
+  font: inherit;
+  font-weight: 650;
+  font-size: 0.9375rem;
+  padding: 0 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.metro button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.metro-tempo,
+.metro-setting,
+.metro-pulse,
+.metro-value {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.metro-tempo {
+  padding-top: 6px;
+}
+.metro-tempo button {
+  width: 44px;
+}
+.metro-value {
+  justify-content: center;
+  align-items: baseline;
+  gap: 7px;
+  font-size: clamp(2.5rem, 12vw, 3.75rem);
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+}
+.metro-value span {
+  color: #68686e;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.metro-range {
+  display: block;
+  margin: 4px 0;
+  accent-color: #19191b;
+  cursor: pointer;
+  height: 44px;
+  width: 100%;
+}
+.metro-pulse {
+  justify-content: center;
+  gap: clamp(5px, 1.9vw, 14px);
+  margin: 0 0 20px;
+}
+.metro-pulse span {
+  width: 12px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #e5e5e5;
+}
+.metro-pulse span[data-accent='true'] {
+  background: #ffd5c9;
+}
+.metro-pulse span[data-active='true'] {
+  background: #19191b;
+}
+.metro-pulse span[data-active='true'][data-accent='true'] {
+  background: #ff572d;
+}
+.metro-setting {
+  min-height: 60px;
+  border-top: 1px solid #e5e5e5;
+  font-weight: 550;
+  font-size: 0.9375rem;
+  cursor: pointer;
+}
+.metro-count {
+  position: relative;
+}
+.metro-count select {
+  appearance: none;
+  width: 76px;
+  padding: 0 30px 0 14px;
+}
+.metro-count svg {
+  pointer-events: none;
+  position: absolute;
+  right: 10px;
+  top: calc(50% - 8px);
+}
+.metro-setting input {
+  appearance: none;
+  cursor: pointer;
+  position: relative;
+  margin: 0;
+  width: 44px;
+  height: 26px;
+  border-radius: 99px;
+  background: #858589;
+  border: none;
+}
+.metro-setting input::after {
+  content: '';
+  position: absolute;
+  inset: 3px auto auto 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+}
+.metro-setting input:checked {
+  background: #19191b;
+}
+.metro-setting input:checked::after {
+  transform: translateX(18px);
+}
+.metro-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 15px;
+}
+.metro button.metro-play {
+  color: #fff;
+  background: #19191b;
+  border-color: #19191b;
+}
+@media (hover: hover) {
+  .metro button:not(:disabled):hover {
+    background: #f6f6f6;
+  }
+  .metro button.metro-play:hover {
+    background: #343438;
+  }
+}
+.metro button:active:not(:disabled) {
+  opacity: 0.75;
+}
+.metro-error {
+  font-size: 0.875rem;
+  margin: 12px 0 0;
+  color: #99341a;
+}

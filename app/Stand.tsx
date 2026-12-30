@@ -1,0 +1,541 @@
+'use client'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Maximize,
+  Minimize,
+  Minus,
+  Plus,
+  Play,
+  Pause,
+  X,
+  ArrowDownToLine,
+  MousePointerClick,
+  SkipBack,
+  SkipForward,
+  RefreshCw,
+} from 'lucide-react'
+import { imageURL, type Piece } from './music'
+
+export function enterFull() {
+  if (document.fullscreenEnabled && !document.fullscreenElement)
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
+}
+function Sheet({ src, n }: { src: string; n: number }) {
+  const [error, setError] = useState(false)
+  const [retry, setRetry] = useState(0)
+  return error ? (
+    <button
+      className="reload-page"
+      onClick={(e) => {
+        e.stopPropagation()
+        setError(false)
+        setRetry((i) => i + 1)
+      }}
+    >
+      <RefreshCw />
+      Retry page {n}
+    </button>
+  ) : (
+    <img
+      key={retry}
+      alt={'Sheet music, page ' + n}
+      src={imageURL(src)}
+      draggable={false}
+      onError={() => setError(true)}
+    />
+  )
+}
+function pref(name: string, value?: string) {
+  try {
+    const key = 'valve-' + name
+    if (value !== undefined) localStorage.setItem(key, value)
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+type Show = { pieces: Piece[]; index: number; start: number }
+
+export default function Stand({
+  show,
+  close,
+  remember,
+}: {
+  show: Show
+  close: () => void
+  remember: (id: string, n: number) => void
+}) {
+  const [index, setIndex] = useState(show.index)
+  const piece = show.pieces[index]
+  const total = piece.pages.length
+  const [page, setPage] = useState(show.start)
+  const [scroll, setScroll] = useState(() => pref('scroll') === 'yes')
+  const [spread, setSpread] = useState(() => pref('spread') === 'yes')
+  const [auto, setAuto] = useState(false)
+  const [speed, setSpeed] = useState(() => Number(pref('speed')) || 4)
+  const [zoom, setZoom] = useState(100)
+  const [bars, setBars] = useState(true)
+  const [full, setFull] = useState(!!document.fullscreenElement)
+  const [animate, setAnimate] = useState(false)
+  const [hint, setHint] = useState(() => !pref('reader-tip'))
+  const [end, setEnd] = useState('')
+  const [tick, setTick] = useState(0)
+  const stage = useRef<HTMLDivElement>(null)
+  const reader = useRef<HTMLDivElement>(null)
+  const press = useRef<{ x: number; y: number } | null>(null)
+  const endTimer = useRef<number>(0)
+  const two = spread && total > 1
+  const visible = two ? 2 : 1
+  const max = scroll ? total - 1 : total - visible
+  const p = Math.min(max, Math.max(0, page))
+  const from = scroll ? Math.floor(p / visible) * visible : p
+  const playingSet = show.pieces.length > 1
+  function reveal() {
+    setBars(true)
+    setTick((t) => t + 1)
+  }
+  function notify(label: string) {
+    setEnd(label)
+    clearTimeout(endTimer.current)
+    endTimer.current = window.setTimeout(() => setEnd(''), 1400)
+  }
+  function exit() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    close()
+  }
+  function jump(n: number) {
+    const next = Math.min(max, Math.max(n, 0))
+    setPage(next)
+    const frame = stage.current
+    if (!frame) return
+    if (scroll) {
+      const tile = frame.querySelector<HTMLElement>('[data-page="' + next + '"]')
+      if (tile) frame.scrollTop = tile.offsetTop
+    } else frame.scrollTop = 0
+  }
+  function choose(i: number) {
+    if (i < 0 || i >= show.pieces.length) return
+    setAnimate(false)
+    setPage(0)
+    setIndex(i)
+    setAuto(false)
+    setZoom(100)
+    setHint(false)
+    setBars(false)
+  }
+  function flip(dir: number) {
+    setHint(false)
+    if (scroll) {
+      const area = stage.current!
+      const atEdge =
+        dir > 0 ? area.scrollTop + area.clientHeight >= area.scrollHeight - 1 : area.scrollTop < 1
+      if (!atEdge) {
+        area.scrollBy({
+          top: dir * area.clientHeight * 0.84,
+          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+        })
+        return
+      }
+    } else if (dir + p >= 0 && dir + p <= max) {
+      setAnimate(true)
+      jump(p + dir)
+      setBars(false)
+      return
+    }
+    if (playingSet && show.pieces[index + dir]) {
+      choose(index + dir)
+      return
+    }
+    notify(dir > 0 ? 'End of piece' : 'First page')
+    reveal()
+  }
+  useLayoutEffect(() => {
+    reader.current?.focus()
+    pref('reader-tip', 'seen')
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    let active = true,
+      lock: WakeLockSentinel | undefined
+    async function wake() {
+      if (document.visibilityState !== 'visible' || !navigator.wakeLock) return
+      try {
+        const next = await navigator.wakeLock.request('screen')
+        if (active) lock = next
+        else await next.release()
+      } catch {
+        /* The device decides whether a wake lock is available. */
+      }
+    }
+    wake()
+    const change = () => setFull(!!document.fullscreenElement)
+    document.addEventListener('fullscreenchange', change)
+    document.addEventListener('visibilitychange', wake)
+    return () => {
+      document.removeEventListener('fullscreenchange', change)
+      document.removeEventListener('visibilitychange', wake)
+      active = false
+      lock?.release().catch(() => {})
+      clearTimeout(endTimer.current)
+      document.body.style.overflow = overflow
+    }
+  }, [])
+  useEffect(() => {
+    remember(piece.id, p)
+  }, [piece.id, p])
+  // Warm the browser cache ahead of turns without decoding every full-size image.
+  useEffect(() => {
+    const ctrl = new AbortController()
+    const next = show.pieces[index + 1]
+    const queue = [...(next?.pages.slice(0, 2) || []), ...(!scroll ? piece.pages.slice(p + 4) : [])]
+    async function preload() {
+      for (const src of queue) {
+        if (ctrl.signal.aborted) break
+        try {
+          const response = await fetch(imageURL(src), { signal: ctrl.signal })
+          if (!response.ok) break
+          await response.blob()
+        } catch {
+          break
+        }
+      }
+    }
+    preload()
+    return () => ctrl.abort()
+  }, [piece.id, scroll])
+  useEffect(() => {
+    if (!bars) return
+    const timer = window.setTimeout(
+      () => {
+        if (
+          !reader.current?.querySelector('button:focus-visible,input:focus-visible,select:focus-visible')
+        ) {
+          setBars(false)
+          setHint(false)
+        }
+      },
+      hint ? 4500 : 2800,
+    )
+    return () => clearTimeout(timer)
+  }, [bars, tick, hint])
+  useLayoutEffect(() => {
+    setAnimate(false)
+    pref('scroll', scroll ? 'yes' : 'no')
+    pref('spread', spread ? 'yes' : 'no')
+    const frame = stage.current!
+    const start = p
+    if (!scroll) setPage(start)
+    frame.scrollLeft = (frame.scrollWidth - frame.clientWidth) / 2
+    frame.scrollTop = 0
+    if (!scroll || !start) return
+    const top = () => {
+      const tile = frame.querySelector<HTMLElement>('[data-page="' + start + '"]')
+      if (tile) frame.scrollTop = tile.offsetTop
+    }
+    top()
+    const images = Array.from(frame.querySelectorAll('img'))
+    const pending = images.filter((el) => !el.complete)
+    pending.forEach((el) => el.addEventListener('load', top))
+    const cancel = () => pending.forEach((el) => el.removeEventListener('load', top))
+    frame.addEventListener('pointerdown', cancel, { once: true })
+    frame.addEventListener('wheel', cancel, { once: true })
+    return () => {
+      cancel()
+      frame.removeEventListener('pointerdown', cancel)
+      frame.removeEventListener('wheel', cancel)
+    }
+  }, [scroll, two, zoom, piece.id])
+  useEffect(() => {
+    pref('speed', String(speed))
+    if (!auto || !scroll) return
+    const frame = stage.current!
+    let last = 0,
+      buffer = 0,
+      id = 0
+    function run(now: number) {
+      if (last) {
+        buffer += Math.min(80, now - last) * speed * speed * 0.0013
+        if (buffer >= 1) {
+          frame.scrollTop += Math.floor(buffer)
+          buffer %= 1
+          if (frame.scrollTop + frame.clientHeight >= frame.scrollHeight - 1) {
+            setAuto(false)
+            reveal()
+            return
+          }
+        }
+      }
+      last = now
+      id = requestAnimationFrame(run)
+    }
+    id = requestAnimationFrame(run)
+    return () => cancelAnimationFrame(id)
+  }, [auto, speed, scroll])
+  useEffect(() => {
+    function keys(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === 'Escape') {
+        exit()
+        return
+      }
+      if (e.key === 'Tab' && !bars) {
+        reveal()
+        return
+      }
+      if (
+        e.target instanceof HTMLSelectElement ||
+        e.target instanceof HTMLInputElement ||
+        (e.target instanceof HTMLButtonElement && ['Enter', ' '].includes(e.key))
+      )
+        return
+      const key = e.key
+      if (['ArrowRight', 'PageDown', 'ArrowDown', ' '].includes(key)) flip(1)
+      else if (['ArrowLeft', 'PageUp', 'ArrowUp', 'Backspace'].includes(key)) flip(-1)
+      else if (key === 'Home') jump(0)
+      else if (key === 'End') jump(max)
+      else if (key === 'Enter') bars ? setBars(false) : reveal()
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', keys)
+    return () => window.removeEventListener('keydown', keys)
+  })
+  function measure() {
+    if (!scroll) return
+    const frame = stage.current!
+    let found = 0
+    for (const el of frame.querySelectorAll<HTMLElement>('[data-page]')) {
+      if (el.offsetTop > frame.scrollTop + frame.clientHeight * 0.36) break
+      found = Number(el.dataset.page)
+    }
+    setPage(Math.floor(found / visible) * visible)
+  }
+  return (
+    <div
+      className="reader"
+      ref={reader}
+      role="dialog"
+      aria-label="Performance view"
+      aria-modal="true"
+      tabIndex={-1}
+      onPointerMove={(e) => {
+        if (e.pointerType === 'mouse' && e.clientY < 24) reveal()
+      }}
+    >
+      <div
+        className={
+          'stage ' +
+          (scroll ? 'continuous' : 'turning') +
+          (two ? ' spread' : '') +
+          (zoom > 100 ? ' zoomed' : '')
+        }
+        ref={stage}
+        onScroll={measure}
+        onWheel={() => setAuto(false)}
+        onPointerDown={(e) => {
+          press.current = { x: e.clientX, y: e.clientY }
+          if (auto) setAuto(false)
+        }}
+        onPointerCancel={() => (press.current = null)}
+        onPointerUp={(e) => {
+          const start = press.current
+          press.current = null
+          if (!start || e.button !== 0 || (e.target as HTMLElement).closest('button')) return
+          const dx = e.clientX - start.x,
+            dy = e.clientY - start.y
+          if (Math.abs(dx) > 55 && Math.abs(dy) < Math.abs(dx) * 0.75 && !scroll && zoom === 100) {
+            flip(dx < 0 ? 1 : -1)
+            return
+          }
+          if (Math.hypot(dx, dy) > 12) return
+          const x = e.clientX / e.currentTarget.clientWidth
+          if (scroll || (x > 0.35 && x < 0.65) || (!playingSet && total === 1)) {
+            setHint(false)
+            bars ? setBars(false) : reveal()
+          } else flip(x > 0.5 ? 1 : -1)
+        }}
+      >
+        {scroll ? (
+          <div className="roll" key={piece.id} style={{ width: zoom + '%' }}>
+            {piece.pages.map((src, i) => (
+              <div key={src} data-page={i}>
+                <Sheet src={src} n={i + 1} />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="sheets" key={piece.id} style={{ width: zoom + '%', height: zoom + '%' }}>
+            <div
+              className={'track' + (animate ? ' sliding' : '')}
+              style={{ transform: 'translate3d(-' + p * (100 / visible) + '%,0,0)' }}
+            >
+              {piece.pages.map((src, i) => (
+                <div key={src} className="paper">
+                  {Math.abs(i - p) <= 3 && <Sheet src={src} n={i + 1} />}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      {end && <output className="end-tag">{end}</output>}
+      {bars && (
+        <div
+          className="controls"
+          onPointerDown={reveal}
+          onKeyDown={reveal}
+          onFocus={() => setHint(false)}
+        >
+          <div className="read-top">
+            <button onClick={exit} aria-label="Close performance view" title="Back to library">
+              <X />
+            </button>
+            <div className="playing">
+              <strong>{piece.title}</strong>
+              <small>{[piece.composer, piece.part].filter(Boolean).join(' · ')}</small>
+            </div>
+            {playingSet && (
+              <div className="progress">
+                <button title="Previous piece" disabled={!index} onClick={() => choose(index - 1)}>
+                  <SkipBack />
+                </button>
+                <span>
+                  {index + 1} / {show.pieces.length}
+                </span>
+                <button
+                  title="Next piece"
+                  disabled={index === show.pieces.length - 1}
+                  onClick={() => choose(index + 1)}
+                >
+                  <SkipForward />
+                </button>
+              </div>
+            )}
+            {document.fullscreenEnabled && (
+              <button
+                title={full ? 'Exit full screen' : 'Full screen'}
+                onClick={() => (full ? document.exitFullscreen() : enterFull())}
+              >
+                {full ? <Minimize /> : <Maximize />}
+              </button>
+            )}
+          </div>
+          {hint && (
+            <div className="tip">
+              {total === 1 && !playingSet
+                ? 'Tap the music to hide or show controls.'
+                : scroll
+                  ? 'Scroll through the music. Tap to show controls.'
+                  : 'Tap the edges to turn pages. Tap the center for controls.'}
+            </div>
+          )}
+          <div className="read-bottom">
+            <div className="read-row">
+              <div className="read-group">
+                <button
+                  aria-pressed={!scroll}
+                  onClick={() => {
+                    setScroll(false)
+                    setAuto(false)
+                    setZoom(100)
+                  }}
+                >
+                  <MousePointerClick />
+                  Tap
+                </button>
+                <button
+                  aria-pressed={scroll}
+                  onClick={() => {
+                    setScroll(true)
+                    setZoom(100)
+                  }}
+                >
+                  <ArrowDownToLine />
+                  Scroll
+                </button>
+              </div>
+              <button
+                className="dual"
+                aria-pressed={two}
+                disabled={total === 1}
+                onClick={() => setSpread(!spread)}
+              >
+                <BookOpen />
+                Two pages
+              </button>
+              <div className="read-group zoom-tools">
+                <button title="Zoom out" disabled={zoom <= 100} onClick={() => setZoom(zoom - 25)}>
+                  <Minus />
+                </button>
+                <button title="Reset zoom" onClick={() => setZoom(100)}>
+                  {zoom}%
+                </button>
+                <button title="Zoom in" disabled={zoom >= 250} onClick={() => setZoom(zoom + 25)}>
+                  <Plus />
+                </button>
+              </div>
+              <div className="read-group page-control">
+                <button
+                  aria-label="Previous page"
+                  onClick={() => flip(-1)}
+                  disabled={!scroll && !from && (!playingSet || !index)}
+                >
+                  <ChevronLeft />
+                </button>
+                <label>
+                  {from + 1}
+                  {two && from + 1 < total ? '–' + (from + 2) : ''} / {total}
+                  <select
+                    aria-label="Jump to page"
+                    value={from}
+                    onChange={(e) => {
+                      jump(+e.target.value)
+                      setAuto(false)
+                    }}
+                  >
+                    {piece.pages.map((_, i) => (
+                      <option value={i} key={i}>
+                        Page {i + 1}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  aria-label="Next page"
+                  onClick={() => flip(1)}
+                  disabled={!scroll && from >= max && index === show.pieces.length - 1}
+                >
+                  <ChevronRight />
+                </button>
+              </div>
+            </div>
+            {scroll && (
+              <div className="read-row auto">
+                <button
+                  onClick={() => {
+                    if (!auto) setBars(false)
+                    setAuto(!auto)
+                  }}
+                >
+                  {auto ? <Pause /> : <Play />}
+                  {auto ? 'Pause' : 'Auto-scroll'}
+                </button>
+                <input
+                  aria-label="Auto-scroll speed"
+                  type="range"
+                  min="1"
+                  max="10"
+                  value={speed}
+                  onChange={(e) => setSpeed(+e.target.value)}
+                />
+                <span>Speed {speed}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
