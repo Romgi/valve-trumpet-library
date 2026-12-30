@@ -19,6 +19,7 @@ import { Modal, errorText } from './Common'
 import { importFile, rotatePage } from './media'
 import { Print, Cover } from './Print'
 import { coverPhoto } from './cover'
+import { partPresets } from './parts'
 
 export default function Editor({
   original,
@@ -26,6 +27,7 @@ export default function Editor({
   save,
   bands,
   composers,
+  parts,
   nextCover,
 }: {
   original?: Piece
@@ -33,6 +35,7 @@ export default function Editor({
   save: (p: Piece) => Promise<void>
   bands: string[]
   composers: string[]
+  parts: string[]
   nextCover: number
 }) {
   const [p, set] = useState<Piece>(
@@ -374,15 +377,31 @@ export default function Editor({
                   <option key={c} value={c} />
                 ))}
               </datalist>
-              <label className="field">
-                Part
-                <input
-                  maxLength={120}
-                  placeholder="e.g. 1st Trumpet"
-                  value={p.part}
-                  onChange={(e) => update({ part: e.target.value })}
-                />
-              </label>
+              <div className="field">
+                <label htmlFor="part">Instrument part</label>
+                <div className="part-input">
+                  <input
+                    id="part"
+                    maxLength={120}
+                    placeholder="Choose or type a part"
+                    value={p.part}
+                    onChange={(e) => update({ part: e.target.value })}
+                  />
+                  <label className="part-picker" title="Choose an instrument part">
+                    <ChevronDown size={17} />
+                    <select
+                      aria-label="Choose an instrument part"
+                      value={p.part}
+                      onChange={(e) => update({ part: e.target.value })}
+                    >
+                      <option value="">No part</option>
+                      {[...new Set([...partPresets, ...parts, p.part])].filter(Boolean).map((v) => (
+                        <option key={v} value={v}>{v}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
               <div className="field span">
                 <label htmlFor="band">Bands</label>
                 <div className="band-edit">

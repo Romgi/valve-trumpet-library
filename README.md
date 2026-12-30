@@ -2,6 +2,10 @@
 
 A private, single-owner trumpet music library for tablet and desktop. Search by title, composer or band, organize setlists, and track the dates you received and last played each piece. Add PDF pages and photos in sequence, rotate or reorder them, and choose a print or upload your own cover.
 
+## Instrument parts
+
+Choose a trumpet or cornet part from the arrow in the Instrument part field, or type your own label. In the library and favorites, choose **Instrument part** from the sort menu. Trumpet and cornet come first, followed by other instruments and then pieces without a part. Numbered parts sort numerically within each instrument. The original spelling stays visible, and equivalent labels such as “1st Trumpet” and “Trumpet 1” sort and filter together. Use **Search options → Instrument part** to show one part across your bands.
+
 ## On the stand
 
 Open a score and enter full screen. Use the left and right sides to turn, or switch to continuous scrolling. Two-page mode advances one sheet at a time. The center reveals the controls. Reading preferences and resume positions stay on the device.
@@ -25,6 +29,7 @@ Use a separate private development Blob store with no personal data. Place its `
 npm ci
 npm run dev -- --hostname 127.0.0.1
 npm run typecheck
+npm test
 npm run build
 ```
 

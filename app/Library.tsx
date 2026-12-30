@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useMemo, useState, useRef } from 'react'
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -17,6 +17,7 @@ import {
   List,
   ListMusic,
   Maximize,
+  Music2,
   Metronome as Metro,
   Pencil,
   Plus,
@@ -48,6 +49,7 @@ import SetEditor from './SetEditor'
 import Metronome from './Metronome'
 import { Cover } from './Print'
 import { downloadPDF } from './media'
+import { indexParts } from './parts'
 
 const sorts = [
   ['new', 'Recently added'],
@@ -60,6 +62,7 @@ const sorts = [
   ['cba', 'Title Z–A'],
   ['by', 'Composer'],
   ['band', 'Band'],
+  ['part', 'Instrument part'],
   ['pages', 'Most pages'],
 ]
 const pages = ['Library', 'Favorites', 'Setlists'] as const
@@ -93,6 +96,7 @@ export default function Library({
   const [field, setField] = useState('All')
   const [composer, setComposer] = useState('')
   const [band, setBand] = useState('')
+  const [part, setPart] = useState('')
   const [sort, setSort] = useState('new')
   const [grid, setGrid] = useState(true)
   const [filters, setFilters] = useState(false)
@@ -119,6 +123,7 @@ export default function Library({
   function reset() {
     setSearch('')
     setBand('')
+    setPart('')
     setField('All')
     setComposer('')
     setFilters(false)
@@ -136,6 +141,7 @@ export default function Library({
       : null
   const dateHeading =
     dateField === 'received' ? 'Date received' : dateField === 'lastPlayed' ? 'Last played' : undefined
+  const detailHeading = sort === 'part' ? 'Part' : dateHeading
   const oldestFirst = sort.endsWith('-asc')
   const lists = data.filter((v): v is Setlist => v.kind === 'set').sort((a, b) => b.added - a.added)
   const practice = pieces.filter((p) => sample(p.id))
@@ -143,21 +149,28 @@ export default function Library({
   const composers = Array.from(new Set(pieces.map((p) => p.composer).filter(Boolean))).sort(
     compareStrings,
   )
+  const parts = useMemo(
+    () => indexParts(data.flatMap((item) => item.kind === 'piece' ? [item.part] : [])),
+    [data],
+  )
+  const selectedPart = parts.choices.get(part)
+  const searchWords = normalize(search).split(/\s+/)
   const results = pieces
     .filter((p) => {
       if (tab === 'Favorites' && !p.favorite) return false
       if (band && (band === '__none' ? p.bands.length !== 0 : !p.bands.includes(band))) return false
       if (composer && composer !== p.composer) return false
+      const instrument = parts.entries.get(p.part)!
+      if (selectedPart && part !== instrument.key) return false
+      if (!search) return true
       const haystack = normalize(
         field === 'Title'
           ? p.title
           : field === 'Composer'
             ? p.composer
-            : [p.title, p.composer, p.part, ...p.bands].join(' '),
+            : [p.title, p.composer, p.part, instrument.label, ...p.bands].join(' '),
       )
-      return normalize(search)
-        .split(/\s+/)
-        .every((w) => haystack.includes(w))
+      return searchWords.every((w) => haystack.includes(w))
     })
     .sort((a, b) => {
       const title = compareStrings(a.title, b.title)
@@ -171,6 +184,8 @@ export default function Library({
           return compareStrings(a.composer || '￿', b.composer || '￿') || title
         case 'band':
           return compareStrings(a.bands.join(' ') || '￿', b.bands.join(' ') || '￿') || title
+        case 'part':
+          return parts.entries.get(a.part)!.order - parts.entries.get(b.part)!.order || title
         case 'used':
           return (recent[b.id]?.time || 0) - (recent[a.id]?.time || 0) || b.added - a.added
         case 'pages':
@@ -179,7 +194,7 @@ export default function Library({
           return b.added - a.added
       }
     })
-  const filtered = !!(band || search || composer || field !== 'All')
+  const filtered = !!(band || search || composer || selectedPart || field !== 'All')
   useEffect(() => {
     try {
       setGrid(localStorage.getItem('valve-layout') !== 'list')
@@ -388,7 +403,7 @@ export default function Library({
                     title="Search options"
                     aria-label="Search options"
                     aria-expanded={filters}
-                    data-active={field !== 'All' || !!composer}
+                    data-active={field !== 'All' || !!composer || !!selectedPart}
                     onClick={() => setFilters((s) => !s)}
                   >
                     <SlidersHorizontal size={18} />
@@ -410,11 +425,19 @@ export default function Library({
                         label="Filter by composer"
                         change={setComposer}
                       />
+                      <strong>Instrument part</strong>
+                      <Select
+                        label="Filter by instrument part"
+                        value={selectedPart ? part : ''}
+                        options={[['', 'All parts'], ...parts.choices]}
+                        change={setPart}
+                      />
                       <div className="row-end">
                         <button
                           className="plain"
                           onClick={() => {
                             setComposer('')
+                            setPart('')
                             setField('All')
                           }}
                         >
@@ -443,9 +466,9 @@ export default function Library({
                 <Select
                   label="Sort music"
                   icon={
-                    oldestFirst ? <ArrowUpNarrowWide size={19} /> : <ArrowDownWideNarrow size={19} />
+                    oldestFirst || sort === 'part' ? <ArrowUpNarrowWide size={19} /> : <ArrowDownWideNarrow size={19} />
                   }
-                  compact={dateField === 'received' ? 'Received' : dateHeading}
+                  compact={dateField === 'received' ? 'Received' : detailHeading}
                   value={sort}
                   change={(v) => {
                     setSort(v)
@@ -479,6 +502,7 @@ export default function Library({
                   <span role="status">
                     {plural(results.length, 'piece')}
                     {composer ? ' by ' + composer : ''}
+                    {selectedPart && ' · ' + selectedPart}
                   </span>
                   <button onClick={reset}>
                     Clear filters <X size={15} />
@@ -486,14 +510,14 @@ export default function Library({
                 </div>
               )}
               {results.length > 0 && (
-                <div className={(grid ? 'gallery' : 'rows') + (dateField ? ' dated' : '')}>
+                <div className={(grid ? 'gallery' : 'rows') + (detailHeading ? ' with-detail' : '')}>
                   {!grid && (
                     <div className="columns">
                       <span>Piece</span>
                       <span>Composer</span>
                       <span>Band</span>
                       <span>Pages</span>
-                      {dateHeading && <span>{dateHeading}</span>}
+                      {detailHeading && <span>{detailHeading}</span>}
                     </div>
                   )}
                   {results.map((p) => (
@@ -550,8 +574,14 @@ export default function Library({
                           {grid ? plural(p.pages.length, 'page') : p.pages.length}
                         </span>
                       </div>
+                      {sort === 'part' && (
+                        <div className="catalog-detail catalog-part">
+                          <span><Music2 size={15} /></span>
+                          {p.part.trim() ? <b>{p.part}</b> : <em>No part</em>}
+                        </div>
+                      )}
                       {dateField && (
-                        <div className="catalog-date">
+                        <div className="catalog-detail">
                           {p[dateField] && (
                             <span>
                               {dateField === 'received' ? (
@@ -609,7 +639,7 @@ export default function Library({
                       <Cover piece={p} />
                       <strong>
                         {p.title}
-                        <small>{p.composer}</small>
+                        <small>{[p.composer, p.part].filter(Boolean).join(' · ')}</small>
                       </strong>
                       <span>{plural(p.pages.length, 'page')}</span>
                       <ChevronRight />
@@ -643,7 +673,7 @@ export default function Library({
                 {tab === 'Setlists'
                   ? 'Put your music in concert order and play through the set without returning to the library.'
                   : filtered
-                    ? 'Try another title, composer or band.'
+                    ? 'Try another title, composer, part or band.'
                     : tab === 'Favorites'
                       ? 'Star a piece in your library to keep it here.'
                       : 'Combine PDFs and photos into a single trumpet part.'}
@@ -692,6 +722,7 @@ export default function Library({
           close={close}
           bands={bands}
           composers={composers}
+          parts={parts.names}
           nextCover={pieces.length % 16}
         />
       )}

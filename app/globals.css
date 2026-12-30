@@ -428,6 +428,9 @@ h3 {
   z-index: 4;
   font-size: 0.9rem;
   width: min(322px, calc(100vw - 36px));
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 75dvh;
+  overflow-y: auto;
 }
 .filter-menu .choice {
   max-width: 100%;
@@ -1107,62 +1110,69 @@ main.wrap {
   height: 100%;
   object-fit: cover;
 }
-.catalog-date,
-.catalog-date span {
+.catalog-detail,
+.catalog-detail span {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
 }
-.catalog-date {
+.catalog-detail {
   font-variant-numeric: tabular-nums;
   font-size: 0.875rem;
   color: var(--gray);
   font-weight: 580;
   pointer-events: none;
 }
-.catalog-date span {
+.catalog-detail span {
   gap: 6px;
 }
-.catalog-date time {
+.catalog-detail b,
+.catalog-detail time {
   color: #424246;
   font-weight: 640;
 }
-.catalog-date em {
+.catalog-part {
+  flex-wrap: nowrap;
+}
+.catalog-detail b {
+  overflow-wrap: anywhere;
+}
+.catalog-detail em {
   font-style: normal;
 }
-.gallery .catalog-date {
+.gallery .catalog-detail {
   margin-top: 3px;
 }
 @media (min-width: 761px) {
-  .rows.dated {
+  .rows.with-detail {
     --cols: minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 0.85fr) 58px 130px 42px 42px;
   }
-  .rows.dated .catalog-date {
+  .rows.with-detail .catalog-detail {
     grid-area: 1/5;
   }
-  .rows.dated .catalog-date span {
+  .rows.with-detail .catalog-detail span {
     display: none;
   }
-  .rows.dated .star {
+  .rows.with-detail .star {
     grid-area: 1/6;
   }
-  .rows.dated .more {
+  .rows.with-detail .more {
     grid-area: 1/7;
   }
 }
 @media (min-width: 761px) and (max-width: 980px) {
-  .rows.dated {
+  .rows.with-detail {
     --cols: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 0.94fr) 44px 103px 37px 37px;
   }
-  .rows.dated .entry,
-  .rows.dated .columns {
+  .rows.with-detail .entry,
+  .rows.with-detail .columns {
     column-gap: 8px;
   }
-  .rows.dated .cover {
+  .rows.with-detail .cover {
     width: 53px;
   }
-  .rows.dated .play strong {
+  .rows.with-detail .play strong {
     padding-left: 63px;
   }
 }
@@ -1170,10 +1180,10 @@ main.wrap {
   .rows .count svg {
     display: block;
   }
-  .rows.dated .catalog-date {
+  .rows.with-detail .catalog-detail {
     grid-area: 4/2;
   }
-  .rows.dated .play:after {
+  .rows.with-detail .play:after {
     bottom: 0;
   }
 }
@@ -1189,10 +1199,10 @@ main.wrap {
   .toolbar > .choice.compact-label svg:last-of-type {
     width: 14px;
   }
-  .catalog-date {
+  .catalog-detail {
     font-size: 0.8125rem;
   }
-  .catalog-date svg {
+  .catalog-detail:not(.catalog-part) svg {
     display: none;
   }
 }

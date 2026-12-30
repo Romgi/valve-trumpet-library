@@ -3,6 +3,7 @@ import { ChevronUp, ChevronDown, Plus, X, Search } from 'lucide-react'
 import { Modal, errorText } from './Common'
 import { move, normalize, type Piece, type Setlist } from './music'
 import { Cover } from './Print'
+import { partLabel } from './parts'
 
 export default function SetEditor({
   original,
@@ -49,7 +50,7 @@ export default function SetEditor({
   const matches = pieces.filter(
     (p) =>
       !selected.includes(p.id) &&
-      normalize([p.title, p.composer, ...p.bands].join(' ')).includes(normalize(query)),
+      normalize([p.title, p.composer, p.part, partLabel(p.part), ...p.bands].join(' ')).includes(normalize(query)),
   )
   return (
     <Modal wide title={original ? 'Edit setlist' : 'New setlist'} close={close} busy={busy}>
@@ -74,7 +75,7 @@ export default function SetEditor({
                   <div className="set-edit" key={id}>
                     <span>{i + 1}</span>
                     <Cover piece={p} />
-                    <strong>{p.title}</strong>
+                    <strong>{p.title}{p.part && <small>{p.part}</small>}</strong>
                     <button
                       className="icon-btn"
                       type="button"
@@ -133,7 +134,7 @@ export default function SetEditor({
                 <Cover piece={p} />
                 <strong>
                   {p.title}
-                  <small>{p.composer}</small>
+                  <small>{[p.composer, p.part].filter(Boolean).join(' · ')}</small>
                 </strong>
                 <Plus />
               </button>
