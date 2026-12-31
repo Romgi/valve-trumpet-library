@@ -106,6 +106,7 @@ export function visibleLibrary(items: RecordItem[], user: Viewer): RecordItem[] 
     }
     if (item.kind === 'resource')
       return { ...pages, kind: 'resource', author: item.author, category: item.category }
+    const shared = item.recordings?.filter((track) => track.private === false)
     return {
       ...pages,
       kind: 'piece',
@@ -114,6 +115,7 @@ export function visibleLibrary(items: RecordItem[], user: Viewer): RecordItem[] 
       part: item.part,
       partId: item.partId,
       additionalParts: item.additionalParts?.map(({ id, part, pages }) => ({ id, part, pages })),
+      ...(shared?.length ? { recordings: shared.map(({ name, key }) => ({ name, key })) } : {}),
     }
   })
 }

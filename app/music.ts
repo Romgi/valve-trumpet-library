@@ -11,6 +11,12 @@ export interface ScorePart {
   part: string
   pages: string[]
 }
+export interface Recording {
+  key: string
+  name: string
+  // Sharing requires an explicit opt-in, including for older or incomplete records.
+  private?: boolean
+}
 export interface Piece extends Entry {
   kind: 'piece'
   composer: string
@@ -19,6 +25,7 @@ export interface Piece extends Entry {
   partId?: string
   additionalParts?: ScorePart[]
   assignedPartId?: string
+  recordings?: Recording[]
   bands: string[]
   notes: string
   pages: string[]
@@ -52,6 +59,7 @@ export function partsOf(p: Piece): ScorePart[] {
 export function fileKeys(item: Piece | Resource) {
   const keys = item.kind === 'piece' ? partsOf(item).flatMap((part) => part.pages) : [...item.pages]
   if (item.customCover) keys.push(item.customCover.key)
+  if (item.kind === 'piece') for (const track of item.recordings ?? []) keys.push(track.key)
   return keys
 }
 

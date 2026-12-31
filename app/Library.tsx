@@ -11,6 +11,8 @@ import {
   ChevronRight,
   CircleHelp,
   Ellipsis,
+  Headphones,
+  Info,
   Download,
   FileMusic,
   Files,
@@ -56,6 +58,8 @@ import {
 import Stand, { enterFull } from './Stand'
 import { Modal, Select, errorText } from './Common'
 import Editor from './Editor'
+import RecordingPlayer, { stopAudio } from './RecordingPlayer'
+import { RecordingManager } from './RecordingEditor'
 import SetEditor from './SetEditor'
 import Metronome from './Metronome'
 import { Cover } from './Print'
@@ -89,6 +93,7 @@ type Tab = (typeof pages)[number]
 type Panel =
   | { type: 'none' | 'account' | 'metro' | 'clear' | 'help' }
   | { type: 'piece'; p?: Piece; partId?: string }
+  | { type: 'recordings'; p: Piece; partId: string; files?: File[] }
   | { type: 'resource'; original?: Resource }
   | { type: 'resource-details'; id: string }
   | { type: 'set'; s?: Setlist; p?: Piece }
@@ -133,7 +138,7 @@ function OpenPart({
         }}
       >
         <option value="" disabled>
-          Choose a part to perform
+          Choose a part to view
         </option>
         {parts.map((s) => (
           <option key={s.id} value={s.id}>
@@ -187,6 +192,7 @@ export default function Library({
     initialPartId?: string
     resource?: boolean
   } | null>(null)
+  const media = useRef<HTMLAudioElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const filterBox = useRef<HTMLDivElement>(null)
   const toastTimeout = useRef<number>(0)
@@ -416,7 +422,7 @@ export default function Library({
     if (!admin) throw new Error('Only the library owner can save changes.')
     // Editors retain the snapshot they opened with, even if a newer save arrives.
     const base =
-      panel.type === 'piece'
+      panel.type === 'piece' || panel.type === 'recordings'
         ? panel.p
         : panel.type === 'resource'
           ? panel.original
@@ -470,6 +476,9 @@ export default function Library({
     details && panel.type === 'details' ? partFor(details, panel.partId) : undefined
   const last = details && detailPart ? recent[partBookmark(details, detailPart)]?.page || 0 : 0
   const multiple = !!details?.additionalParts?.length
+  useEffect(() => {
+    if (!show && !details) stopAudio(media)
+  }, [show, details])
   const none = !inResources && (tab === 'Setlists' ? !lists.length : !results.length)
   const deleteItem = panel.type === 'delete' ? panel.item : undefined
   const filterOptions = [
@@ -499,6 +508,7 @@ export default function Library({
   )
   return (
     <>
+      <audio ref={media} preload="none" hidden />
       <div inert={!!show} className={admin ? 'library' : 'library read-only'}>
         <header className="top">
           <div className="wrap">
@@ -749,15 +759,31 @@ export default function Library({
                     <article className="entry" key={p.id}>
                       <button
                         className="play"
-                        aria-label={'Perform ' + p.title}
-                        title={['Perform ' + p.title, score.part].filter(Boolean).join(' · ')}
-                        onClick={() => perform([p], 0, 0, score.id)}
+                        aria-label={
+                          'Open ' +
+                          p.title +
+                          (p.recordings?.length
+                            ? ', ' + plural(p.recordings.length, 'recording')
+                            : '')
+                        }
+                        aria-haspopup="dialog"
+                        title={['Open ' + p.title, score.part].filter(Boolean).join(' · ')}
+                        onClick={() => pop({ type: 'details', id: p.id, partId: score.id })}
                       >
                         <span className="cover">
                           <Cover piece={p} />
+                          {!!p.recordings?.length && (
+                            <span
+                              className="cover-audio"
+                              title={plural(p.recordings.length, 'recording')}
+                            >
+                              <Headphones size={16} />
+                              {p.recordings.length}
+                            </span>
+                          )}
                           <span className="perform-hint">
-                            <Maximize size={16} />
-                            Perform
+                            <Info size={16} />
+                            Details
                           </span>
                         </span>
                         <strong>{p.title}</strong>
@@ -808,7 +834,7 @@ export default function Library({
                             admin={admin}
                             piece={p}
                             score={score}
-                            open={(id) => perform([p], 0, 0, id)}
+                            open={(id) => pop({ type: 'details', id: p.id, partId: id })}
                           />
                         )}
                         {!p.additionalParts?.length &&
@@ -977,6 +1003,17 @@ export default function Library({
           )}
         </main>
       </div>
+      {admin && panel.type === 'recordings' && (
+        <RecordingManager
+          piece={panel.p}
+          files={panel.files}
+          save={async (next) => {
+            await store(next)
+            pop({ type: 'details', id: panel.p.id, partId: panel.partId })
+          }}
+          close={() => pop({ type: 'details', id: panel.p.id, partId: panel.partId })}
+        />
+      )}
       {admin && panel.type === 'piece' && (
         <Editor
           original={panel.p}
@@ -1037,8 +1074,15 @@ export default function Library({
           <div className="prose">
             <h3>Open a piece</h3>
             <p>
-              Tap the cover or title. The score fills the screen. Tap the center to hide or show the
-              controls.
+              Tap the cover or title, choose a part, then tap Perform. Tap the center of the score
+              to show or hide the controls.
+            </p>
+            <h3>Play along</h3>
+            <p>
+              {admin &&
+                'Use Add audio or Manage audio in piece details. Recordings are private until you share them. '}
+              Tap a recording to play it. Adjust the speed or loop it, then tap Perform to keep
+              listening. On the stand, tap the headphones to control playback.
             </p>
             <h3>Choose your part</h3>
             <p>
@@ -1193,6 +1237,25 @@ export default function Library({
               )}
             </div>
           )}
+          <div className="performance-actions">
+            <button
+              className="primary full"
+              disabled={busy}
+              onClick={() => perform([details], 0, 0, detailPart.id)}
+            >
+              <Maximize size={19} />
+              <span className="perform-part">Perform{multiple && ' ' + detailPart.part}</span>
+            </button>
+            {last > 0 && last < detailPart.pages.length && (
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() => perform([details], 0, last, detailPart.id)}
+              >
+                <BookOpen size={17} /> Resume p. {last + 1}
+              </button>
+            )}
+          </div>
           {admin && (
             <dl className="piece-dates">
               <div>
@@ -1205,71 +1268,90 @@ export default function Library({
               </div>
             </dl>
           )}
-          {admin && details.notes && <p className="notes">{details.notes}</p>}
+          {admin && details.notes && (
+            <section className="piece-notes">
+              <h3>Notes</h3>
+              <p className="notes">{details.notes}</p>
+            </section>
+          )}
+          {(admin || !!details.recordings?.length) && (
+            <RecordingPlayer
+              media={media}
+              admin={admin}
+              tracks={details.recordings ?? []}
+              busy={busy}
+              manage={
+                admin
+                  ? (files) => pop({ type: 'recordings', p: details, partId: detailPart.id, files })
+                  : undefined
+              }
+            />
+          )}
           {sample(details.id) && <p className="caption">Practice arrangement · Example library</p>}
-          <button
-            className="primary full"
-            disabled={busy}
-            onClick={() => perform([details], 0, 0, detailPart.id)}
-          >
-            <Maximize size={19} />
-            <span className="perform-part">Perform{multiple && ' ' + detailPart.part}</span>
-          </button>
-          <div className="action-list">
-            {admin && (
-              <button
-                disabled={busy || details.lastPlayed === today()}
-                onClick={() => run(() => store({ ...details, lastPlayed: today() }))}
-              >
-                {details.lastPlayed === today() ? <Check /> : <CalendarCheck />}
-                {details.lastPlayed === today() ? 'Played today' : 'Mark as played today'}
-              </button>
-            )}
-            {last > 0 && last < detailPart.pages.length && (
-              <button disabled={busy} onClick={() => perform([details], 0, last, detailPart.id)}>
-                <BookOpen />
-                Resume on page {last + 1}
-              </button>
-            )}
-            {admin && (
-              <>
+          {admin && (
+            <>
+              <div className="piece-maintenance">
                 <button
+                  className="plain"
+                  disabled={busy || details.lastPlayed === today()}
+                  onClick={() => run(() => store({ ...details, lastPlayed: today() }))}
+                >
+                  {details.lastPlayed === today() ? (
+                    <Check size={17} />
+                  ) : (
+                    <CalendarCheck size={17} />
+                  )}
+                  {details.lastPlayed === today() ? 'Played today' : 'Mark played today'}
+                </button>
+                <button
+                  className="plain"
                   disabled={busy}
                   onClick={() => pop({ type: 'piece', p: details, partId: detailPart.id })}
                 >
-                  <Pencil />
+                  <Pencil size={17} />
                   Edit piece and parts
                 </button>
-                <button disabled={busy} onClick={() => pop({ type: 'add', p: details })}>
-                  <ListMusic />
-                  Add to setlist
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    run(async () => {
-                      const title = multiple
-                        ? details.title + ' - ' + detailPart.part
-                        : details.title
-                      await downloadPDF(title, detailPart.pages.map(imageURL))
-                      close()
-                    })
-                  }
-                >
-                  <Download />
-                  {busy ? 'Working…' : multiple ? 'Download selected part as PDF' : 'Download PDF'}
-                </button>
-                <button
-                  className="red"
-                  disabled={busy}
-                  onClick={() => pop({ type: 'delete', item: details })}
-                >
-                  <Trash2 />
-                  Delete piece
-                </button>
-              </>
-            )}
-          </div>
+              </div>
+              <details className="piece-options">
+                <summary>
+                  More options <ChevronDown size={17} />
+                </summary>
+                <div className="action-list">
+                  <button disabled={busy} onClick={() => pop({ type: 'add', p: details })}>
+                    <ListMusic />
+                    Add to setlist
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        const title = multiple
+                          ? details.title + ' - ' + detailPart.part
+                          : details.title
+                        await downloadPDF(title, detailPart.pages.map(imageURL))
+                        close()
+                      })
+                    }
+                  >
+                    <Download />
+                    {busy
+                      ? 'Working…'
+                      : multiple
+                        ? 'Download selected part as PDF'
+                        : 'Download PDF'}
+                  </button>
+                  <button
+                    className="red"
+                    disabled={busy}
+                    onClick={() => pop({ type: 'delete', item: details })}
+                  >
+                    <Trash2 />
+                    Delete piece
+                  </button>
+                </div>
+              </details>
+            </>
+          )}
           {err && <p role="alert">{err}</p>}
         </Modal>
       )}
@@ -1324,7 +1406,7 @@ export default function Library({
                     '” and all its pages from Resources? This can’t be undone.'
                   : '“' +
                     deleteItem.title +
-                    '” and all its parts and pages will be removed from your library and setlists. This can’t be undone.'
+                    '” and all its parts, pages and recordings will be removed from your library and setlists. This can’t be undone.'
               : 'Remove all ' +
                 practice.length +
                 ' practice arrangements, including any changes you made to them? Pieces you created will stay in your library.'}
@@ -1357,7 +1439,12 @@ export default function Library({
           show={show}
           resource={show.resource}
           initialPartId={show.initialPartId}
-          close={() => setShow(null)}
+          media={media}
+          close={(pieceId, partId) => {
+            media.current?.pause()
+            if (show.initialPartId && !show.resource) pop({ type: 'details', id: pieceId, partId })
+            setShow(null)
+          }}
           remember={remember}
         />
       )}

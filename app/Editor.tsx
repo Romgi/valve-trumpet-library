@@ -30,6 +30,7 @@ import {
   request,
 } from './music'
 import { Modal, errorText } from './Common'
+import { RecordingFields, useRecordingDraft } from './RecordingEditor'
 import { importFile, rotatePage } from './media'
 import { Print, Cover } from './Print'
 import { coverPhoto } from './cover'
@@ -86,6 +87,7 @@ export default function Editor({
         revision: 0,
       },
   )
+  const audio = useRecordingDraft(p)
   const [scores, setScores] = useState(() => partsOf(p))
   const [mine, setMine] = useState(() => assignedPart(p).id)
   const [editing, setEditing] = useState(() => partFor(p, initialPartId).id)
@@ -148,7 +150,7 @@ export default function Editor({
     if (saving) return
     if (removing) return setRemoving(false)
     if (discard) return setDiscard(false)
-    if (changed || task || band) {
+    if (changed || audio.changed || task || band) {
       setDiscard(true)
       return
     }
@@ -332,8 +334,11 @@ export default function Editor({
         ...p.customCover,
         key: await uploadImage(p.customCover.key, 'Uploading cover…'),
       }
+      const recordings = resource ? undefined : await audio.upload(setTask)
       setTask('Saving ' + itemName + '…')
-      await save(withParts({ ...p, customCover, bands: appliedBands() }, uploaded, mine))
+      await save(
+        withParts({ ...p, recordings, customCover, bands: appliedBands() }, uploaded, mine),
+      )
     } catch (e) {
       submitting.current = false
       setError(errorText(e))
@@ -347,7 +352,11 @@ export default function Editor({
       {discard ? (
         <div className="discard">
           <h3>Discard your changes?</h3>
-          <p>Your edits and any new pages will be lost.</p>
+          <p>
+            {audio.changed
+              ? 'Your edits, new pages and recording changes will be lost.'
+              : 'Your edits and any new pages will be lost.'}
+          </p>
           <div className="row-end">
             <button className="secondary" onClick={() => setDiscard(false)}>
               Keep editing
@@ -655,6 +664,7 @@ export default function Editor({
                 )}
               </div>
             )}
+            {!resource && <RecordingFields draft={audio} disabled={locked} />}
             <fieldset disabled={saving} className="edit-fields">
               {!resource && (
                 <>

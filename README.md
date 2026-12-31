@@ -6,9 +6,19 @@ A single-owner trumpet music library for tablet and desktop. Search by title, co
 
 Use **Edit piece and parts** to add a score to an existing piece. Choose a preset or type a name, then add PDFs or photos to that part. **Add part** starts a separate set of pages. Switch between the tabs to check page order before saving. Titles, covers, notes, bands and dates belong to the whole piece.
 
-The first score becomes **My part**, including when you open an older single-part piece. Choose **Set as my part** in the editor or piece details to change the assignment. Covers and setlists normally open your assigned score. The part menu under a cover or at the top of the stand opens another score without changing your assignment. Use the part selector in piece details to resume or download that part alone.
+The first score becomes **My part**, including when you open an older single-part piece. Choose **Set as my part** in the editor or piece details to change the assignment. Tap a cover or title to see piece details, then choose **Perform**. The assigned score is preselected unless you filtered for another part. The part menu under a cover selects a score in piece details. On the stand you can switch scores without changing your assignment. Use the part selector in piece details to resume that part alone. Open **More options** to download the selected part as a PDF.
 
 In the library or favorites, sort by **Instrument part** to group pieces by assignment. Numbered parts sort numerically. **Search options → Instrument part** finds every piece containing that part and opens the matching score. Select **Only when it’s my part** to narrow the results to your assignments. Equivalent labels such as “1st Trumpet” and “Trumpet 1” sort and filter together while keeping their original spelling.
+
+## Recordings
+
+Tap a title or cover and choose **Add audio**. Pick one or more files, name them, preview or reorder them, and choose **Save changes**. Use **Manage audio** to add more, rename, change sharing or remove a file. You can also attach recordings while adding or editing a piece. Recordings belong to the whole piece and are available across its parts.
+
+**Only you can listen by default.** Select **Share with viewers** on an individual recording and save to make that track available to everyone who can see the piece. Uncheck it and save to stop new playback requests. People might already have saved or buffered audio, including embedded metadata.
+
+Tap a recording to play or pause it. Drag the playhead, rewind ten seconds, slow down or loop a track. Tap **Perform** to keep listening on the stand. Tap the middle of the sheet, then the headphones to adjust playback. Exiting the stand pauses the track.
+
+Attach up to 50 files per piece, each up to 200 MB. Accepted formats include MP3, M4A, WAV, AAC, OGG, OGA, Opus, FLAC and WebM audio. Playback depends on the browser's codec support. MP3 is a good choice for sharing.
 
 ## Resources
 
@@ -35,7 +45,7 @@ Valve uses Next.js on Node.js 24. Start with Vercel Authentication on **All Depl
 3. Configure production-only environment variables. Set `VALVE_PRIVATE_PROJECT=enabled`, `GOOGLE_CLIENT_ID`, `VALVE_ADMIN_EMAIL` and a sensitive `VALVE_SESSION_SECRET` generated from at least 32 random bytes encoded as base64url. Only the verified owner address can make changes. Set `VALVE_PUBLIC_READ=enabled` to begin with public viewing. Otherwise access starts restricted. Saved settings in `permissions/readers.json` take precedence. Previews cannot access the library.
 4. Verify the production domain points to the build with application authentication before switching to Vercel Standard Protection for generated deployments. Verify that the public domain enforces the selected viewing policy, rejects anonymous writes and keeps the sharing settings private. Restore **All Deployments** before reverting to an earlier build without these checks.
 
-The eight removable practice pieces are bundled in `app/practice.json` and `public/scores`. Edits and setlists live in `music/catalog.json` in Blob. Uploaded pages and covers are private JPEG objects under each piece ID. Valve checks catalog versions on write to avoid silently replacing concurrent edits. A new store starts an independent library.
+The eight removable practice pieces are bundled in `app/practice.json` and `public/scores`. Edits and setlists live in `music/catalog.json` in Blob. Uploaded pages and covers are private JPEG objects under each piece ID. Recordings are uploaded directly to private Blob storage under `audio/<piece-id>/` with short-lived, owner-authorized upload URLs. Connect the Blob integration with `BLOB_STORE_ID` and `BLOB_WEBHOOK_PUBLIC_KEY` in production for the signed upload flow. The playback endpoint checks the saved sharing setting before returning audio, including on byte-range requests. Valve checks catalog versions on write to avoid silently replacing concurrent edits. A new store starts an independent library.
 
 If a save is interrupted, leave the editor open and tap Save again. Valve reuses uploaded pages and recognizes a repeat of the same save. Independent changes, such as adding a part while marking a piece as played, can be combined. If both edits changed the same field or score, Valve keeps the draft open and protects the saved version. Copy any unsaved changes you want to keep before closing the editor to review the saved version.
 

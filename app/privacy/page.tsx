@@ -43,6 +43,16 @@ export default function Privacy() {
           </p>
         </section>
         <section>
+          <h2>Recordings</h2>
+          <p>
+            Recordings are private to the owner by default. The owner can share individual
+            recordings with everyone who can view the piece. Listeners can then see the recording
+            name and play the original audio file, which may contain embedded information such as
+            artist names. Turning off sharing blocks new requests. It cannot recall audio already
+            received by a listener.
+          </p>
+        </section>
+        <section>
           <h2>Google sign-in</h2>
           <p>
             Valve checks your email address, its verification status and your Google account ID to

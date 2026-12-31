@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Headphones,
   Maximize,
   Minimize,
   Minus,
@@ -18,6 +19,7 @@ import {
   SkipForward,
   RefreshCw,
 } from 'lucide-react'
+import RecordingPlayer, { stopAudio, type AudioRef } from './RecordingPlayer'
 import { assignedPart, imageURL, partBookmark, partFor, partsOf, type Piece } from './music'
 
 export function enterFull() {
@@ -74,6 +76,7 @@ export default function Stand({
   show,
   resource = false,
   initialPartId,
+  media,
   close,
   remember,
 }: {
@@ -81,7 +84,8 @@ export default function Stand({
   show: Show
   resource?: boolean
   initialPartId?: string
-  close: () => void
+  media: AudioRef
+  close: (pieceId: string, partId: string) => void
   remember: (id: string, n: number, bookmark: string) => void
 }) {
   const [index, setIndex] = useState(show.index)
@@ -105,6 +109,7 @@ export default function Stand({
   const [speed, setSpeed] = useState(() => Number(pref('speed')) || 4)
   const [zoom, setZoom] = useState(100)
   const [bars, setBars] = useState(true)
+  const [listening, setListening] = useState(false)
   const [full, setFull] = useState(!!document.fullscreenElement)
   const [animate, setAnimate] = useState(false)
   const [hint, setHint] = useState(() => !pref('reader-tip'))
@@ -131,7 +136,7 @@ export default function Stand({
   }
   function exit() {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
-    close()
+    close(piece.id, activePart.id)
   }
   function jump(n: number, slide = false) {
     const next = Math.min(max, Math.max(n, 0))
@@ -155,6 +160,8 @@ export default function Stand({
   }
   function choose(i: number) {
     if (i < 0 || i >= show.pieces.length) return
+    stopAudio(media)
+    setListening(false)
     resetScore()
     setIndex(i)
     setBars(false)
@@ -225,7 +232,7 @@ export default function Stand({
     remember(piece.id, p, bookmark)
   }, [piece.id, p, bookmark])
   useEffect(() => {
-    if (!bars) return
+    if (!bars || listening) return
     const timer = window.setTimeout(
       () => {
         if (
@@ -238,7 +245,7 @@ export default function Stand({
       hint ? 4500 : 2800,
     )
     return () => clearTimeout(timer)
-  }, [bars, tick, hint])
+  }, [bars, tick, hint, listening])
   useLayoutEffect(() => {
     setAnimate(false)
     pref('scroll', scroll ? 'yes' : 'no')
@@ -279,6 +286,11 @@ export default function Stand({
     function keys(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'Escape') {
+        if (listening) {
+          setListening(false)
+          reveal()
+          return
+        }
         exit()
         return
       }
@@ -293,6 +305,21 @@ export default function Stand({
       )
         return
       const key = e.key
+      if (
+        listening &&
+        [
+          'ArrowRight',
+          'PageDown',
+          'ArrowDown',
+          ' ',
+          'ArrowLeft',
+          'PageUp',
+          'ArrowUp',
+          'Backspace',
+          'Enter',
+        ].includes(key)
+      )
+        setListening(false)
       if (['ArrowRight', 'PageDown', 'ArrowDown', ' '].includes(key)) flip(1)
       else if (['ArrowLeft', 'PageUp', 'ArrowUp', 'Backspace'].includes(key)) flip(-1)
       else if (key === 'Home') jump(0)
@@ -361,6 +388,12 @@ export default function Stand({
         onScroll={measure}
         onWheel={() => setAuto(false)}
         onPointerDown={(e) => {
+          if (listening) {
+            setListening(false)
+            setBars(false)
+            press.current = null
+            return
+          }
           press.current = { x: e.clientX, y: e.clientY }
           if (auto) setAuto(false)
         }}
@@ -469,6 +502,20 @@ export default function Stand({
                 </button>
               </div>
             )}
+            {!!piece.recordings?.length && (
+              <button
+                title="Recordings"
+                aria-label="Recordings"
+                aria-expanded={listening}
+                onClick={() => {
+                  setListening(!listening)
+                  setHint(false)
+                  reveal()
+                }}
+              >
+                <Headphones />
+              </button>
+            )}
             {document.fullscreenEnabled && (
               <button
                 title={full ? 'Exit full screen' : 'Full screen'}
@@ -478,6 +525,11 @@ export default function Stand({
               </button>
             )}
           </div>
+          {listening && piece.recordings?.length ? (
+            <aside className="stand-recordings">
+              <RecordingPlayer admin={admin} media={media} tracks={piece.recordings} />
+            </aside>
+          ) : null}
           {hint && (
             <div className="tip">
               {total === 1 && !playingSet
@@ -487,7 +539,7 @@ export default function Stand({
                   : 'Tap the edges to turn pages. Tap the center for controls.'}
             </div>
           )}
-          <div className="read-bottom">
+          <div className="read-bottom" hidden={listening}>
             <div className="read-row">
               <div className="read-group">
                 <button

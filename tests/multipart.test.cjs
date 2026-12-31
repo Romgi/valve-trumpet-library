@@ -23,8 +23,20 @@ const store = new Map()
 const catalog = 'music/catalog.json'
 let generation = 0
 class BlobPreconditionFailedError extends Error {}
+class BlobNotFoundError extends Error {}
 const blob = {
   BlobPreconditionFailedError,
+  BlobNotFoundError,
+  async head(key) {
+    const row = store.get(key)
+    if (!row) throw new BlobNotFoundError()
+    return {
+      pathname: key,
+      contentType: row.contentType,
+      size: row.size ?? row.data.length,
+      etag: row.etag,
+    }
+  },
   async get(key, options) {
     assert.equal(options.access, 'private')
     if (key.endsWith('.json')) {
@@ -56,7 +68,10 @@ const blob = {
   async del(keys) {
     for (const path of keys) {
       assert.notEqual(path, catalog)
-      assert.match(path, /^music\/[a-z0-9-]+\/[a-f0-9-]+\.jpg$/)
+      assert.match(
+        path,
+        /^(?:music\/[a-z0-9-]+\/[a-f0-9-]+\.jpg|audio\/[a-z0-9-]+\/[a-f0-9-]+\.(?:mp3|wav))$/,
+      )
       store.delete(path)
     }
   },
@@ -269,6 +284,103 @@ function isolatedLibrary(t) {
     )
   })
 }
+
+// Direct audio uploads reach the private store before the owner saves the piece.
+function recording(id, name, extension = 'mp3', contentType = 'audio/mpeg') {
+  const key = 'audio/' + id + '/' + crypto.randomUUID() + '.' + extension
+  store.set(key, {
+    data: Buffer.from('ID3 test fixture'),
+    contentType,
+    etag: 'etag-' + ++generation,
+  })
+  return { key, name }
+}
+
+test('named recordings keep their order through retries and remove only discarded files', async (t) => {
+  isolatedLibrary(t)
+  const id = 'recorded'
+  const image = (await ok(upload(id))).key
+  const slow = recording(id, 'Slow practice')
+  const full = recording(id, 'Full tempo', 'wav', 'audio/wav')
+  const draft = { ...samples[0], id, pages: [image], recordings: [slow, full] }
+  const created = await submitRecord(draft, false)
+  assert.deepEqual(created.recordings, [slow, full])
+  const version = generation
+  assert.deepEqual(await submitRecord(draft, false), created)
+  assert.equal(generation, version)
+
+  const renamed = { ...slow, name: 'At 80 bpm' }
+  const edit = { ...created, recordings: [full, { ...renamed, name: '  At 80 bpm  ' }] }
+  const saved = await submitRecord(edit, false, created)
+  assert.deepEqual(saved.recordings, [full, renamed])
+  assert.deepEqual(await submitRecord(edit, false, created), saved)
+  assert.deepEqual(
+    (await ok(records.GET())).find((p) => p.id === id),
+    saved,
+  )
+  await status(save({ ...saved, recordings: undefined }), 409)
+  assert.ok(store.has(slow.key) && store.has(full.key))
+  const keep = await ok(save({ ...saved, recordings: [renamed] }))
+  assert.equal(store.has(full.key), false)
+  assert.ok(store.has(slow.key))
+  await status(download(image), 200)
+  await submitRecord(keep, true)
+  await submitRecord(keep, true)
+  assert.deepEqual([...store.keys()], [catalog])
+})
+
+test('recordings merge with part changes but stale saves cannot overwrite or restore tracks', async (t) => {
+  isolatedLibrary(t)
+  const base = samples[0]
+  const track = recording(base.id, 'Rehearsal')
+  const draft = { ...base, recordings: [track] }
+  const extra = { id: 'extra', part: 'Cornet 4', pages: [(await ok(upload(base.id))).key] }
+  await ok(save(withParts(base, [...partsOf(base), extra], extra.id)))
+  const merged = await submitRecord(draft, false, base)
+  assert.deepEqual(merged.recordings, [track])
+  assert.deepEqual(assignedPart(merged), extra)
+  const edited = await ok(save({ ...merged, recordings: [{ ...track, name: 'Final take' }] }))
+  await assert.rejects(submitRecord({ ...merged, recordings: [] }, false, merged), /newer version/)
+  assert.ok(store.has(track.key))
+  const cleared = await ok(save({ ...edited, recordings: [] }))
+  assert.equal(store.has(track.key), false)
+  await assert.rejects(submitRecord(draft, false, base), /newer version/)
+  assert.deepEqual(
+    (await ok(records.GET())).find((p) => p.id === base.id),
+    cleared,
+  )
+  await status(download(extra.pages[0]), 200)
+})
+
+test('the catalog accepts up to 50 valid uploads belonging to the same piece', async (t) => {
+  isolatedLibrary(t)
+  const base = samples[0]
+  const id = base.id
+  const valid = recording(id, 'x'.repeat(160))
+  const missing = recording(id, 'Missing')
+  store.delete(missing.key)
+  const empty = recording(id, 'Empty')
+  store.get(empty.key).size = 0
+  const tooLarge = recording(id, 'Too large')
+  store.get(tooLarge.key).size = load(path.join(root, 'app/audioFiles')).maxAudioBytes + 1
+  const tracks = [valid, ...Array.from({ length: 49 }, (_, i) => recording(id, 'Take ' + i))]
+  for (const recordings of [
+    [valid, { ...valid, name: 'Duplicate' }],
+    [recording(samples[1].id, 'Other piece')],
+    [recording(id, 'Wrong extension', 'html')],
+    [recording(id, 'Wrong content type', 'mp3', 'text/html')],
+    [missing],
+    [empty],
+    [tooLarge],
+    [{ ...valid, name: '  ' }],
+    [{ ...valid, name: 'x'.repeat(161) }],
+    [{ ...valid, private: 'yes' }],
+    [...tracks, recording(id, 'Too many')],
+  ])
+    await status(save({ ...base, recordings }), 400)
+  assert.deepEqual(await ok(records.GET()), samples)
+  assert.deepEqual((await ok(save({ ...base, recordings: tracks }))).recordings, tracks)
+})
 
 test('new score, extra part and delete can each be retried after a lost response', async (t) => {
   isolatedLibrary(t)
@@ -561,6 +673,45 @@ function settings(change, extra = headers) {
     new Request(endpoint + 'access', { method, headers: extra, body: JSON.stringify(change) }),
   )
 }
+test('listeners see only explicitly shared recordings and cannot change them', async (t) => {
+  isolatedLibrary(t)
+  t.after(() => {
+    account = owner
+    delete env.VALVE_PUBLIC_READ
+  })
+  env.VALVE_PUBLIC_READ = 'enabled'
+  const base = samples[0]
+  const personal = recording(base.id, 'Personal rehearsal')
+  const hidden = { ...recording(base.id, 'Hidden track'), private: true }
+  const publicTrack = recording(base.id, 'Concert')
+  const recordings = [personal, { ...publicTrack, private: false }, hidden]
+  const piece = await ok(save({ ...base, recordings }))
+  const email = 'reader@gmail.com'
+  for (const reader of [null, email]) {
+    if (reader) {
+      await ok(settings({ action: 'add', email }))
+      await ok(settings({ action: 'visibility', publicRead: false }))
+    }
+    account = reader
+    const list = await ok(records.GET())
+    assert.deepEqual(list.find((p) => p.id === base.id).recordings, [publicTrack])
+    const serialized = JSON.stringify(list)
+    for (const track of [personal, hidden]) {
+      assert.ok(!serialized.includes(track.name))
+      assert.ok(!serialized.includes(track.key))
+    }
+    await status(save({ ...piece, recordings: [] }), 403)
+    await status(save(piece, true), 403)
+    account = owner
+    assert.deepEqual((await ok(records.GET())).find((p) => p.id === base.id).recordings, recordings)
+  }
+  await ok(save({ ...piece, recordings: [personal, { ...publicTrack, private: true }, hidden] }))
+  account = email
+  const restricted = (await ok(records.GET())).find((p) => p.id === base.id)
+  assert.deepEqual(restricted.recordings ?? [], [])
+  assert.ok(store.has(publicTrack.key))
+})
+
 test('visitors see every published score, part, setlist and resource with no owner data or writes', async (t) => {
   isolatedLibrary(t)
   t.after(() => {

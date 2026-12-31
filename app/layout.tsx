@@ -3,6 +3,7 @@ import './globals.css'
 import './editor.css'
 import './account.css'
 import './stand.css'
+import './recordings.css'
 
 export const metadata: Metadata = {
   title: 'Valve · Trumpet Library',

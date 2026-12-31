@@ -1,4 +1,5 @@
-import { BlobPreconditionFailedError, del, get, put } from '@vercel/blob'
+import { BlobNotFoundError, BlobPreconditionFailedError, del, get, head, put } from '@vercel/blob'
+import { audioType, validAudio, maxAudioBytes } from './audioFiles'
 import { samples, type RecordItem } from './music'
 import { sameData } from './changes'
 
@@ -7,7 +8,13 @@ const catalog = folder + 'catalog.json'
 export const validSheet = /^[a-z0-9-]{1,60}\/[a-f0-9-]{36}\.jpg$/
 export const failure = (error: string, status = 400) => Response.json({ error }, { status })
 export async function remove(keys: string[]) {
-  const paths = [...new Set(keys.filter((key) => validSheet.test(key)).map((key) => folder + key))]
+  const paths = [
+    ...new Set(
+      keys.flatMap((key) =>
+        validAudio.test(key) ? [key] : validSheet.test(key) ? [folder + key] : [],
+      ),
+    ),
+  ]
   // A multi-part score can contain many thousands of images.
   for (let i = 0; i < paths.length; i += 500) await del(paths.slice(i, i + 500))
 }
@@ -41,7 +48,7 @@ export async function fetchLibrary() {
 
 type SaveResult =
   | { previous?: RecordItem; saved: RecordItem }
-  | { issue: 'removed' | 'kind' | 'incompatible' | 'busy' }
+  | { issue: 'removed' | 'kind' | 'incompatible' | 'busy' | 'missing-audio' }
   | { issue: 'changed'; current: RecordItem }
 
 export async function saveRecord(item: RecordItem, deleting: boolean): Promise<SaveResult> {
@@ -66,14 +73,40 @@ export async function saveRecord(item: RecordItem, deleting: boolean): Promise<S
         return { saved: previous }
       return { issue: 'changed', current: previous }
     }
-    // An older tab may know only the first part. Removing all extras requires an explicit [].
+    // Older editors must not silently drop a score or recording. Clearing a list requires [].
     if (
       previous?.kind === 'piece' &&
-      previous.additionalParts?.length &&
       item.kind === 'piece' &&
-      !item.additionalParts
+      ((previous.additionalParts?.length && !item.additionalParts) ||
+        (previous.recordings?.length && !item.recordings))
     )
       return { issue: 'incompatible' }
+    if (!deleting && item.kind === 'piece' && item.recordings?.length) {
+      const known = new Set(
+        previous?.kind === 'piece' ? previous.recordings?.map((r) => r.key) : [],
+      )
+      const uploads = item.recordings.filter((r) => !known.has(r.key))
+      // Verify new client uploads in private storage before committing references.
+      for (let offset = 0; offset < uploads.length; offset += 5) {
+        try {
+          const checks = await Promise.all(
+            uploads.slice(offset, offset + 5).map(async ({ key }) => {
+              const file = await head(key)
+              return (
+                file &&
+                file.size > 0 &&
+                file.size <= maxAudioBytes &&
+                file.contentType.split(';')[0] === audioType(key)
+              )
+            }),
+          )
+          if (!checks.every(Boolean)) return { issue: 'missing-audio' }
+        } catch (error) {
+          if (error instanceof BlobNotFoundError) return { issue: 'missing-audio' }
+          throw error
+        }
+      }
+    }
     changes.set(item.id, deleting ? null : saved)
     try {
       await put(catalog, JSON.stringify([...changes]), {

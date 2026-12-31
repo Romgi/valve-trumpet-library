@@ -69,6 +69,7 @@ export function mergeEdit(base: RecordItem, draft: RecordItem, current: RecordIt
     ])
   } else if (base.kind === 'piece' && draft.kind === 'piece' && current.kind === 'piece') {
     if (base.additionalParts?.length && !draft.additionalParts) return null
+    if (base.recordings?.length && !draft.recordings) return null
     // Always keep pages, part identities and assignment together.
     merged = mergeGroups(normalized(base), normalized(draft), normalized(current), [
       ['title'],
@@ -78,6 +79,7 @@ export function mergeEdit(base: RecordItem, draft: RecordItem, current: RecordIt
       ['favorite'],
       ['received'],
       ['lastPlayed'],
+      ['recordings'],
       ['cover', 'customCover'],
       ['part', 'pages', 'partId', 'additionalParts', 'assignedPartId'],
     ])

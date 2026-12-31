@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { X, ChevronDown } from 'lucide-react'
 
 export function Modal({
@@ -16,7 +16,7 @@ export function Modal({
   busy?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current!
     const old = document.body.style.overflow
     document.body.style.overflow = 'hidden'

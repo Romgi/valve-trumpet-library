@@ -3,6 +3,7 @@ import { administrator, audience, visibleLibrary } from '@/app/access'
 import { validSheet, remove, failure, fetchLibrary, saveRecord } from '@/app/storage'
 import { fileKeys, partsOf, sample, samples, type Piece, type Resource } from '@/app/music'
 import { partKey } from '@/app/parts'
+import { validAudio } from '@/app/audioFiles'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,6 +36,16 @@ const record = z.discriminatedUnion('kind', [
     bands: z.array(z.string().trim().min(1).max(120)).max(40),
     received: z.string().date().optional(),
     lastPlayed: z.string().date().optional(),
+    recordings: z
+      .array(
+        z.object({
+          key: z.string().max(150).regex(validAudio),
+          name: z.string().trim().min(1).max(160),
+          private: z.boolean().optional(),
+        }),
+      )
+      .max(50)
+      .optional(),
   }),
   pagedRecord.extend({
     kind: z.literal('resource'),
@@ -59,6 +70,14 @@ function validateParts(piece: Piece) {
 function validateFiles(item: Piece | Resource) {
   if (item.kind === 'resource' && sample(item.id)) return 'Invalid resource ID.'
   const prefix = item.id + '/'
+  if (item.kind === 'piece' && item.recordings?.length) {
+    const keys = new Set<string>()
+    for (const { key } of item.recordings) {
+      if (!key.startsWith('audio/' + prefix)) return 'Attach the recording to this piece first.'
+      if (keys.has(key)) return 'Each recording can only be attached once.'
+      keys.add(key)
+    }
+  }
   const cover = item.customCover?.key
   if (cover && !cover.startsWith(prefix)) return 'Invalid cover. Choose a different image.'
   const practice = samples.find((p) => p.id === item.id)
@@ -73,7 +92,11 @@ function validateFiles(item: Piece | Resource) {
 
 // Shared sheets can move between parts. Only discard images the entire piece has stopped using.
 function ownedFiles(item: Piece | Resource) {
-  return fileKeys(item).filter((key) => key.startsWith(item.id + '/') && validSheet.test(key))
+  return fileKeys(item).filter(
+    (key) =>
+      (key.startsWith(item.id + '/') && validSheet.test(key)) ||
+      (key.startsWith('audio/' + item.id + '/') && validAudio.test(key)),
+  )
 }
 
 export async function GET(req?: Request) {
@@ -106,6 +129,10 @@ export async function POST(req: Request) {
   if ('issue' in result) {
     const name = item.kind === 'set' ? 'setlist' : item.kind
     switch (result.issue) {
+      case 'missing-audio':
+        return failure(
+          'A recording is missing or could not be read. Remove it and attach the file again.',
+        )
       case 'busy':
         return failure('The library is busy. Wait a moment and try again without refreshing.', 503)
       case 'removed':
@@ -114,7 +141,7 @@ export async function POST(req: Request) {
         return failure('A different type of item already uses this ID.', 409)
       case 'incompatible':
         return failure(
-          'This version of Valve can’t edit all the saved parts. Open the latest version of Valve.',
+          'This version of Valve can’t edit all the saved parts or recordings. Open the latest version of Valve.',
           409,
         )
       case 'changed':
@@ -132,7 +159,7 @@ export async function POST(req: Request) {
   if (previous && previous.kind !== 'set') {
     const next = new Set(del || saved.kind === 'set' ? [] : ownedFiles(saved))
     const removed = ownedFiles(previous).filter((key) => !next.has(key))
-    if (removed.length) await remove(removed).catch(() => console.error('Page cleanup failed'))
+    if (removed.length) await remove(removed).catch(() => console.error('File cleanup failed'))
   }
   return Response.json(saved)
 }

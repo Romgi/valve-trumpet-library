@@ -1,0 +1,299 @@
+.gallery .cover-audio {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  border-radius: 9px;
+  padding: 0 10px;
+  background: #fffffff5;
+  color: var(--ink);
+  font-weight: 750;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+}
+.rows .cover-audio {
+  display: none;
+}
+.modal:has(.performance-actions) {
+  width: min(494px, 94vw);
+}
+.performance-actions,
+.piece-maintenance,
+.piece-options summary,
+.listening-heading,
+.listening-heading button,
+.track-row,
+.track-access,
+.track-seek,
+.track-tools,
+.track-tools button,
+.track-tools label {
+  display: flex;
+  align-items: center;
+}
+.performance-actions {
+  gap: 10px;
+  margin: 16px 0;
+}
+.performance-actions .primary {
+  min-width: 0;
+  flex: 1;
+  padding-inline: 12px;
+  min-height: 48px;
+}
+.performance-actions .secondary {
+  min-height: 48px;
+  font-size: 0.875rem;
+  padding-inline: 12px;
+}
+.performance-actions svg {
+  flex: none;
+}
+.piece-maintenance {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 10px;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.piece-maintenance .plain,
+.piece-options summary,
+.listening-heading button {
+  gap: 7px;
+  font-size: 0.875rem;
+  font-weight: 690;
+  min-height: 44px;
+  padding-inline: 4px;
+  border-radius: 8px;
+}
+.piece-options summary {
+  width: fit-content;
+  list-style: none;
+  cursor: pointer;
+  color: var(--gray);
+}
+.piece-options summary::-webkit-details-marker {
+  display: none;
+}
+.piece-options[open] summary svg {
+  transform: rotate(180deg);
+}
+.piece-options .action-list {
+  margin: 0;
+}
+.piece-notes {
+  margin-block: 18px;
+}
+.piece-notes h3 {
+  font-size: 0.86rem;
+  font-weight: 580;
+  color: var(--gray);
+}
+.piece-notes .notes {
+  margin: 5px 0 0;
+  max-height: 7.5em;
+  overflow: auto;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.listening {
+  --track-bg: #f5f5f6;
+  --track-fg: #1a1a1c;
+  --track-soft: #5f5f65;
+  --track-active: #ff572d;
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+  color: var(--track-fg);
+}
+.listening-heading {
+  min-height: 44px;
+  justify-content: space-between;
+  gap: 8px;
+}
+.listening-heading h3 {
+  font-size: 1rem;
+  letter-spacing: -0.015em;
+}
+.listening-heading button:hover,
+.piece-options summary:hover {
+  background: var(--muted);
+}
+.listening-queue {
+  max-height: min(214px, 30dvh);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.listening .track-row {
+  min-height: 52px;
+  width: 100%;
+  padding: 6px 8px 6px 4px;
+  border-radius: 9px;
+  gap: 11px;
+  justify-content: flex-start;
+  text-align: left;
+  font-weight: 680;
+  white-space: normal;
+}
+.listening .track-name {
+  min-width: 0;
+  font-size: 0.93rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.listening .track-row[aria-current='true'],
+.listening .track-row:hover:not(:disabled) {
+  background: var(--track-bg);
+}
+.listening .track-play {
+  background: var(--track-fg);
+  color: white;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.listening .track-play svg {
+  width: 16px;
+  height: 16px;
+}
+.listening [aria-current='true'] .track-play {
+  background: var(--track-active);
+  color: #18181b;
+}
+.track-access {
+  flex: none;
+  margin-left: auto;
+  gap: 5px;
+  color: var(--track-soft);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.track-seek {
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.815rem;
+  min-height: 40px;
+}
+.track-seek input {
+  margin: 0;
+  flex: 1;
+  min-width: 36px;
+  height: 36px;
+  cursor: pointer;
+  accent-color: var(--track-active);
+}
+.transport {
+  margin: 5px 0 8px;
+}
+.track-tools {
+  justify-content: center;
+  gap: 6px;
+}
+.track-tools label,
+.listening .track-tools button {
+  font-size: 0.88rem;
+  font-weight: 670;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: var(--track-bg);
+  min-height: 42px;
+  cursor: pointer;
+}
+.track-tools label {
+  position: relative;
+  min-width: 72px;
+  justify-content: center;
+}
+.track-tools label:focus-within {
+  outline: 2px solid var(--track-active);
+}
+.track-tools select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  font-size: 16px;
+  cursor: pointer;
+}
+.listening .track-tools button[aria-pressed='true'] {
+  background: var(--track-fg);
+  color: var(--track-bg);
+}
+.listening [role='status'],
+.listening [role='alert'] {
+  margin: 8px 0;
+  font-size: 0.875rem;
+}
+.read-bottom[hidden] {
+  display: none;
+}
+.read-top:has([aria-expanded='true']) {
+  z-index: 2;
+}
+.read-top button[aria-expanded='true'] {
+  background: #ffffff24;
+}
+.stand-recordings {
+  position: absolute;
+  right: max(12px, env(safe-area-inset-right));
+  top: calc(64px + max(10px, env(safe-area-inset-top)));
+  width: min(410px, calc(100vw - 24px));
+  max-height: calc(100dvh - 100px);
+  pointer-events: auto;
+  overflow: auto;
+  background: #1c1c20;
+  box-shadow: 0 10px 40px #0003;
+  border-radius: 15px;
+  padding: 5px 16px 12px;
+}
+.stand-recordings .listening {
+  border: 0;
+  padding: 0;
+  --track-bg: #343439;
+  --track-fg: #fff;
+  --track-soft: #d6d6da;
+}
+.stand-recordings .track-play {
+  color: var(--ink);
+}
+.stand-recordings [role='alert'] {
+  color: #ffbfaa;
+}
+@media (max-width: 600px) {
+  .read-top:has(.read-part) ~ .stand-recordings {
+    top: calc(114px + max(10px, env(safe-area-inset-top)));
+    max-height: calc(100dvh - 154px);
+  }
+}
+@media (max-width: 470px) {
+  .track-access span {
+    display: none;
+  }
+  .piece-maintenance {
+    gap: 0 8px;
+    justify-content: flex-start;
+  }
+  .piece-maintenance .plain {
+    padding-inline: 2px;
+  }
+  .listening .track-tools button {
+    padding: 0 9px;
+  }
+  .performance-actions {
+    flex-wrap: wrap;
+  }
+  .performance-actions .primary {
+    flex-basis: 145px;
+  }
+  .performance-actions .secondary {
+    flex: auto;
+  }
+}
