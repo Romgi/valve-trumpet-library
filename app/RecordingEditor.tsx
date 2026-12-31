@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, LoaderCircle, Play, Plus, Square, Trash2 } from 'lucide-react'
 import { Modal, errorText } from './Common'
 import { move, plural, type Piece, type Recording } from './music'
-import { audioAccept, audioType, audioUrl, maxAudioBytes } from './audioFiles'
+import { audioAccept, audioType, audioUrl, losslessRecording, maxAudioBytes } from './audioFiles'
 import './recording-editor.css'
 
 type Track = Recording & { file?: File }
@@ -45,8 +45,9 @@ export function useRecordingDraft(piece: Piece) {
         const cached = uploaded.current.get(file)
         if (cached) key = cached
         else {
-          const label = 'Uploading audio ' + ++count + ' of ' + pending
-          progress(label + '…')
+          const which = ++count + ' of ' + pending
+          const label = 'Uploading audio ' + which
+          progress((losslessRecording(file.name) ? 'Converting ' + which + ' to MP3' : label) + '…')
           const { uploadAudio } = await import('./uploadAudio')
           key = await uploadAudio(
             piece.id,
@@ -55,6 +56,7 @@ export function useRecordingDraft(piece: Piece) {
               progress(label + ' · ' + Math.round(percent) + '%')
             },
             abort.signal,
+            (percent) => progress('Converting ' + which + ' to MP3' + ' · ' + percent + '%'),
           )
           uploaded.current.set(file, key)
         }
@@ -216,7 +218,8 @@ export function RecordingFields({
         </button>
       </div>
       <p className="caption">
-        Only you can listen unless you share a recording with people who can view this piece.
+        Recordings stay private unless you share them. Valve converts WAV and FLAC to MP3 on this
+        device when it saves space.
         {!tracks.length && ' Choose one or more files up to ' + sizeLimit + ' each.'}
       </p>
       {error && <p role="alert">{error}</p>}

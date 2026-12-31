@@ -37,8 +37,8 @@ export default function Privacy() {
             played are hidden from readers.
           </p>
           <p>
-            The owner manages a private list of approved reader email addresses. Removing an
-            address from the list only limits access while the library is restricted.
+            The owner manages a private list of approved reader email addresses. Removing an address
+            from the list only limits access while the library is restricted.
           </p>
         </section>
         <section>
@@ -46,9 +46,10 @@ export default function Privacy() {
           <p>
             Recordings are private to the owner by default. The owner can share individual
             recordings with everyone who can view the piece. Listeners can then see the recording
-            name and play the original audio file, which may contain embedded information such as
-            artist names. Turning off sharing blocks new requests. It cannot recall audio already
-            received by a listener.
+            name and play the stored audio file, which may contain embedded information such as
+            artist names. Valve converts WAV and FLAC files to MP3 on your device before upload when
+            this reduces their size. Turning off sharing blocks new requests. It cannot recall audio
+            already received by a listener.
           </p>
         </section>
         <section>
@@ -78,8 +79,8 @@ export default function Privacy() {
           <h2>Service providers</h2>
           <p>
             Vercel hosts Valve and handles requests for the library. Google provides sign-in and
-            private cloud storage for scores, recordings, the catalog and access settings.
-            For details on how each provider handles information, see the{' '}
+            private cloud storage for scores, recordings, the catalog and access settings. For
+            details on how each provider handles information, see the{' '}
             <a href="https://vercel.com/legal/privacy-notice">Vercel Privacy Notice</a> and the{' '}
             <a href="https://policies.google.com/privacy">Google Privacy Policy</a>.
           </p>

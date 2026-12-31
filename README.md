@@ -18,7 +18,9 @@ Tap a title or cover and choose **Add audio**. Pick one or more files, name them
 
 Tap a recording to play or pause it. Drag the playhead, rewind ten seconds, slow down or loop a track. Tap **Perform** to keep listening on the stand. Tap the middle of the sheet, then the headphones to adjust playback. Exiting the stand pauses the track.
 
-Attach up to 50 files per piece, each up to 200 MB. Accepted formats include MP3, M4A, WAV, AAC, OGG, OGA, Opus, FLAC and WebM audio. Playback depends on the browser's codec support. MP3 is a good choice for sharing.
+Attach up to 50 files per piece, each up to 200 MB. When you save, Valve converts standard mono and stereo PCM or floating-point WAV and native FLAC recordings to MP3 on your device. It uploads only the smaller version. A typical stereo recording uses 160 kbps (about 1.2 MB per minute) and mono uses 96 kbps. Lower sample rates use lower bitrates. Keep your original files for lossless archiving.
+
+MP3, M4A, AAC, OGG, OGA, Opus and WebM audio pass through unchanged. Existing recordings are unaffected. Playback depends on the browser's codec support.
 
 ## Resources
 
@@ -70,3 +72,5 @@ npm run build
 ```
 
 The browser processes PDFs locally with PDF.js and generates exports with pdf-lib. The browser assets and their license files are in `public/pdfjs`, with font files in `public/fonts`.
+
+Audio conversion runs in a dedicated browser worker with the LAME encoder from wasm-media-encoders and the streaming FLAC decoder from @wasm-audio-decoders/flac. See [audio component notices](public/audio-notices.txt).

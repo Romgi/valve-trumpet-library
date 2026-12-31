@@ -1,4 +1,4 @@
-import { audioType, maxAudioBytes, validAudio } from './audioFiles'
+import { audioType, losslessRecording, maxAudioBytes, validAudio } from './audioFiles'
 
 // Send the File directly so the browser can stream it without making a copy
 // in JavaScript. The Google session URI never goes into persistent storage.
@@ -70,14 +70,26 @@ async function uploadGoogle(
 // authorization request and the resulting catalog key pass through Next.js.
 export async function uploadAudio(
   pieceId: string,
-  file: File,
+  source: File,
   onProgress: (percent: number) => void,
   signal?: AbortSignal,
+  onCompress: (percent: number) => void = () => {},
 ): Promise<string> {
-  const contentType = audioType(file.name)
-  if (!contentType) throw Error('Choose a supported audio format.')
-  if (!file.size) throw Error('This recording is empty. Choose another file.')
-  if (file.size > maxAudioBytes) throw Error('Choose a recording up to 200 MB.')
+  if (!audioType(source.name)) throw Error('Choose a supported audio format.')
+  if (!source.size) throw Error('This recording is empty. Choose another file.')
+  if (source.size > maxAudioBytes) throw Error('Choose a recording up to 200 MB.')
+  // Do this before asking for an upload URL. The grant and the catalog key
+  // must describe the bytes being stored, even on an interrupted upload.
+  signal?.throwIfAborted()
+  let file = source
+  if (losslessRecording(source.name)) {
+    onCompress(0)
+    const { compactAudio } = await import('./compactAudio')
+    file = await compactAudio(source, onCompress, signal)
+    signal?.throwIfAborted()
+    onProgress(0)
+  }
+  const contentType = audioType(file.name)!
   const ext = file.name.slice(file.name.lastIndexOf('.') + 1).toLowerCase()
   const key = 'audio/' + pieceId + '/' + crypto.randomUUID() + '.' + ext
   if (!validAudio.test(key)) throw Error('Couldn’t attach this recording to the piece.')

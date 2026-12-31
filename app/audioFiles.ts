@@ -11,6 +11,7 @@ const formats: Record<string, string> = {
 }
 
 export const maxAudioBytes = 200 * 1024 * 1024
+export const losslessRecording = (filename: string) => /\.(wav|flac)$/i.test(filename)
 const extensions = Object.keys(formats)
 export const audioAccept = extensions.map((ext) => '.' + ext).join(',')
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'

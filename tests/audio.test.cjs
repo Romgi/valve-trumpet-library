@@ -58,7 +58,7 @@ function setup(t) {
       failure: (error, status = 400) => Response.json({ error }, { status }),
     },
   }
-  function load(name) {
+  function load(name, workerScope) {
     const source = readFileSync(require.resolve('../app/' + name + '.ts'), 'utf8')
     const { outputText } = ts.transpileModule(source, {
       compilerOptions: {
@@ -68,10 +68,34 @@ function setup(t) {
       },
     })
     const exports = {}
-    new Function('exports', 'require', outputText)(exports, (id) => deps[id] ?? require(id))
+    const code = outputText.replace('import.meta.url', "'https://valve.invalid/worker.js'")
+    new Function('exports', 'require', 'Worker', 'self', code)(
+      exports,
+      (id) => deps[id] ?? require(id),
+      LocalWorker,
+      workerScope,
+    )
     return exports
   }
 
+  // Keep the real message handlers, decoder and encoder, substituting only
+  // the browser's thread boundary and the Google HTTP transport.
+  class LocalWorker {
+    constructor() {
+      this.scope = { postMessage: (data) => !this.done && this.onmessage({ data }) }
+      load('recording.worker', this.scope)
+    }
+    postMessage(data) {
+      this.scope.onmessage({ data })
+    }
+    terminate() {
+      this.done = true
+      state.terminated = true
+    }
+  }
+  deps['./wavePcm'] = load('wavePcm')
+  deps['./encodeRecording'] = load('encodeRecording')
+  deps['./compactAudio'] = load('compactAudio')
   const formats = load('audioFiles')
   deps['./audioFiles'] = deps['@/app/audioFiles'] = formats
   deps['./origin'] = load('origin')
@@ -103,8 +127,10 @@ function setup(t) {
       }),
     )
 
+  const readInline = globalThis.fetch
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(input, origin)
+    if (url.protocol === 'data:') return readInline(input)
     const h = new Headers(init.headers)
     if (url.origin === origin) {
       const res = await route.POST(
@@ -235,7 +261,7 @@ test('direct private uploads bind each grant to one path and file type, includin
   state.email = owner
   for (const [name, body, type] of [
     ['Small.MP3', sample, 'audio/mpeg'],
-    ['Concert.wav', new Uint8Array(11 * 1024 * 1024), 'audio/wav'],
+    ['Concert.m4a', new Uint8Array(11 * 1024 * 1024), 'audio/mp4'],
   ]) {
     const path = await uploadAudio('suite', new File([body], name), () => {})
     assert.match(path, formats.validAudio)
@@ -336,6 +362,7 @@ function googleFixture(t) {
     }
     send(file) {
       const current = state.sessions.at(-1)
+      state.sent = file
       assert.equal(this.headers.get('Content-Type'), current.type)
       assert.equal(this.headers.has('Authorization'), false)
       state.parts.push({ range: this.headers.get('Content-Range'), size: file.size })
@@ -429,4 +456,112 @@ test('Google playback honors the same public, private and revoked access rules, 
   assert.equal(state.reads.length, before)
   state.email = owner
   assert.equal((await read(null, 'HEAD')).headers.get('content-length'), '10')
+})
+
+function stereoWav(frames = 44100) {
+  const bytes = Buffer.alloc(44 + frames * 4)
+  bytes.write('RIFF')
+  bytes.writeUInt32LE(bytes.length - 8, 4)
+  bytes.write('WAVEfmt ', 8)
+  bytes.writeUInt32LE(16, 16)
+  bytes.writeUInt16LE(1, 20)
+  bytes.writeUInt16LE(2, 22)
+  bytes.writeUInt32LE(44100, 24)
+  bytes.writeUInt32LE(44100 * 4, 28)
+  bytes.writeUInt16LE(4, 32)
+  bytes.writeUInt16LE(16, 34)
+  bytes.write('data', 36)
+  bytes.writeUInt32LE(frames * 4, 40)
+  for (let i = 0; i < frames; i++) {
+    const phase = (i * 2 * Math.PI) / 44100
+    bytes.writeInt16LE(Math.round(16000 * Math.sin(440 * phase)), 44 + i * 4)
+    bytes.writeInt16LE(Math.round(16000 * Math.sin(660 * phase)), 46 + i * 4)
+  }
+  return new File([bytes], 'Warm.up.WAV', { type: 'audio/wav' })
+}
+
+test('new WAV and FLAC uploads send a real, smaller MP3 with the source duration and pitches', async (t) => {
+  const { state, uploadAudio } = googleFixture(t)
+  state.email = owner
+  const { MPEGDecoder } = await import('mpg123-decoder')
+  const wav = stereoWav()
+  // The FLAC fixture contains one second of a generated mono 440 Hz sine wave.
+  const flac = new File([readFileSync(require.resolve('./fixtures/440hz.flac'))], 'Concert.flac')
+  for (const source of [wav, flac]) {
+    const statuses = []
+    const path = await uploadAudio(
+      'suite',
+      source,
+      (p) => statuses.push('upload' + p),
+      undefined,
+      (p) => statuses.push('convert' + p),
+    )
+    assert.match(path, /^audio\/suite\/[a-f0-9-]+\.mp3$/)
+    assert.equal(statuses[0], 'convert0')
+    assert.equal(statuses.at(-1), 'upload100')
+    assert.ok(
+      statuses.includes('convert99') && statuses.indexOf('convert99') < statuses.indexOf('upload0'),
+    )
+    assert.equal(state.terminated, true)
+    const stored = state.sent
+    assert.equal(stored.type, 'audio/mpeg')
+    assert.ok(stored.size < source.size)
+    assert.equal(stored.name, source === wav ? 'Warm.up.mp3' : 'Concert.mp3')
+    const grant = state.sessions.at(-1)
+    assert.equal(grant.key, path)
+    assert.equal(grant.size, stored.size)
+    assert.equal(grant.type, 'audio/mpeg')
+    const decoder = new MPEGDecoder()
+    await decoder.ready
+    const pcm = decoder.decode(new Uint8Array(await stored.arrayBuffer()))
+    decoder.free()
+    assert.equal(pcm.errors.length, 0)
+    assert.equal(pcm.sampleRate, 44100)
+    assert.ok(Math.abs(pcm.samplesDecoded / 44100 - 1) < 0.07)
+    const tones = source === wav ? [440, 660] : [440]
+    for (const [i, hz] of tones.entries()) {
+      const samples = pcm.channelData[i]
+      let crossings = 0
+      for (let j = 11025; j < 33075; j++) if (samples[j - 1] < 0 && samples[j] >= 0) crossings++
+      assert.ok(Math.abs(crossings * 2 - hz) <= 2)
+    }
+  }
+  assert.equal(state.sessions.length, 2)
+  assert.equal(state.parts.length, 2)
+})
+
+test('cancelled and damaged lossless recordings request no upload session', async (t) => {
+  const { state, uploadAudio } = googleFixture(t)
+  state.email = owner
+  for (const name of ['broken.wav', 'broken.flac']) {
+    await assert.rejects(
+      uploadAudio('suite', new File([sample], name), () => {}),
+      /WAV|FLAC/,
+    )
+  }
+  const controller = new AbortController()
+  await assert.rejects(
+    uploadAudio(
+      'suite',
+      stereoWav(),
+      () => {},
+      controller.signal,
+      (p) => {
+        if (p > 0) controller.abort()
+      },
+    ),
+    { name: 'AbortError' },
+  )
+  assert.equal(state.sessions.length, 0)
+  assert.equal(state.terminated, true)
+})
+
+test('a clip that is already smaller than an MP3 keeps its original bytes', async (t) => {
+  const { state, uploadAudio } = googleFixture(t)
+  state.email = owner
+  const tiny = stereoWav(40)
+  const key = await uploadAudio('suite', tiny, () => {})
+  assert.match(key, /\.wav$/)
+  assert.equal(state.sent, tiny)
+  assert.equal(state.sessions.length, 1)
 })

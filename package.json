@@ -15,17 +15,20 @@
   "dependencies": {
     "@vercel/blob": "3.0.1",
     "@vercel/oidc": "6.0.10",
+    "@wasm-audio-decoders/flac": "0.2.12",
     "jose": "6.3.1",
     "lucide-react": "1.31.0",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "wasm-media-encoders": "0.7.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "24",
     "@types/react": "19",
     "@types/react-dom": "19",
+    "mpg123-decoder": "1.0.3",
     "typescript": "5.9.3"
   }
 }
