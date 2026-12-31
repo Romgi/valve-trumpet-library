@@ -40,18 +40,26 @@ Choose **Sign in** and use the administrator's Google account to edit. Under **M
 
 Valve uses Next.js on Node.js 24. Start with Vercel Authentication on **All Deployments**. Keep earlier builds without app authentication behind Vercel protection, including during any rollback.
 
-1. Connect a dedicated **private** Vercel Blob store. Keep all credentials server-side. Only deploy with production data on a trusted project.
+1. Use a dedicated private Google Cloud Storage bucket with uniform bucket-level access and public access prevention enforced. Keep recovery settings and billing under review. Configure the production identity as described below.
 2. Register a Google web OAuth client with the exact production origin as its authorized JavaScript origin. Set the application homepage and its `/privacy` URL in Google Auth Platform. Add the exact HTTPS URL for `/api/session/google` as an authorized redirect URI. Google Identity Services uses a full-page redirect with a popup retry and requires no OAuth client secret.
 3. Configure production-only environment variables. Set `VALVE_PRIVATE_PROJECT=enabled`, `GOOGLE_CLIENT_ID`, `VALVE_ADMIN_EMAIL` and a sensitive `VALVE_SESSION_SECRET` generated from at least 32 random bytes encoded as base64url. Only the verified owner address can make changes. Set `VALVE_PUBLIC_READ=enabled` to begin with public viewing. Otherwise access starts restricted. Saved settings in `permissions/readers.json` take precedence. Previews cannot access the library.
 4. Verify the production domain points to the build with application authentication before switching to Vercel Standard Protection for generated deployments. Verify that the public domain enforces the selected viewing policy, rejects anonymous writes and keeps the sharing settings private. Restore **All Deployments** before reverting to an earlier build without these checks.
 
-The eight removable practice pieces are bundled in `app/practice.json` and `public/scores`. Edits and setlists live in `music/catalog.json` in Blob. Uploaded pages and covers are private JPEG objects under each piece ID. Recordings are uploaded directly to private Blob storage under `audio/<piece-id>/` with short-lived, owner-authorized upload URLs. Connect the Blob integration with `BLOB_STORE_ID` and `BLOB_WEBHOOK_PUBLIC_KEY` in production for the signed upload flow. The playback endpoint checks the saved sharing setting before returning audio, including on byte-range requests. Valve checks catalog versions on write to avoid silently replacing concurrent edits. A new store starts an independent library.
+### Production storage
+
+Valve runs on Vercel. The eight practice scores ship with the app in `app/practice.json` and `public/scores`. Google Cloud Storage holds all editable data. The private catalog at `music/catalog.json` tracks edits, pieces, parts, resources, recordings and setlists. The private file `permissions/readers.json` controls viewing. Page and cover images live under `music/<id>/`. Recordings upload directly to `audio/<piece-id>/` through owner-authorized resumable sessions. Playback and page requests go through Valve to enforce current permissions. This still uses Vercel hosting and data transfer.
+
+Use a dedicated Google Workload Identity Federation pool. Enable the Cloud Storage, IAM and Security Token Service APIs. Use the team issuer `https://oidc.vercel.com/<team-slug>` with the default Google audience. Map `google.subject` to `assertion.sub` and `attribute.project_id` to `assertion.project_id`. Require the exact Vercel owner ID, project ID and `production` environment in the provider condition. Grant that project's principal set `roles/storage.objectUser` only on this bucket. The app exchanges a Vercel identity token for short-lived Google credentials. It needs no service account key.
+
+Configure `VALVE_GCS_BUCKET` with the bucket name and `VALVE_GCP_PROVIDER` with `projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>`. Set `VALVE_STORAGE=google` in production only after verifying the catalog, reader settings and files. Missing metadata or an unavailable bucket stops reads. The app never falls back to an older library. Generation checks protect updates against concurrent saves.
+
+For a **new, empty** library only, first initialize the catalog with `[]` and settings with `{"publicRead":false,"readers":[]}`. Never initialize or replace these files when restoring or migrating an existing library. Preserve all keys, compare byte counts and checksums, and verify the permissions file independently. Keep deployments from before a migration protected. Reverting the storage mode after new saves would hide those changes.
 
 If a save is interrupted, leave the editor open and tap Save again. Valve reuses uploaded pages and recognizes a repeat of the same save. Independent changes, such as adding a part while marking a piece as played, can be combined. If both edits changed the same field or score, Valve keeps the draft open and protects the saved version. Copy any unsaved changes you want to keep before closing the editor to review the saved version.
 
 ## Local development
 
-Use a separate private development Blob store with no personal data. Place its `BLOB_READ_WRITE_TOKEN` and `VALVE_PRIVATE_PROJECT=enabled` in an untracked `.env.local`. For local reading, set `VALVE_PUBLIC_READ=enabled`. Use a separate development OAuth client, session secret and admin address to test editing on a trusted local origin that supports Secure cookies.
+Use `VALVE_STORAGE=vercel` with a separate private development Vercel Blob store with no personal data. Place its `BLOB_READ_WRITE_TOKEN` and `VALVE_PRIVATE_PROJECT=enabled` in an untracked `.env.local`. For local reading, set `VALVE_PUBLIC_READ=enabled`. Use a separate development OAuth client, session secret and admin address to test editing on a trusted local origin that supports Secure cookies.
 
 ```sh
 npm ci
