@@ -10,6 +10,8 @@ type GoogleButton = {
   initialize: (options: {
     client_id: string
     nonce: string
+    ux_mode: 'redirect' | 'popup'
+    login_uri: string
     callback: (response: { credential: string }) => void
   }) => void
   renderButton: (
@@ -49,7 +51,7 @@ function loadGoogle() {
 
 type Lock = { busy: boolean; setBusy: (value: boolean) => void }
 
-function SignIn({ busy, setBusy }: Lock) {
+function SignIn({ busy, setBusy, retry }: Lock & { retry?: boolean }) {
   const host = useRef<HTMLDivElement>(null)
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState('')
@@ -75,6 +77,8 @@ function SignIn({ busy, setBusy }: Lock) {
       if (ctrl.signal.aborted) return
       google.initialize({
         client_id: clientId,
+        ux_mode: retry ? 'popup' : 'redirect',
+        login_uri: window.location.origin + '/api/session/google',
         nonce,
         callback: async ({ credential }) => {
           if (ctrl.signal.aborted || submitted) return
@@ -86,7 +90,7 @@ function SignIn({ busy, setBusy }: Lock) {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ credential }),
             })
-            window.location.reload()
+            window.location.replace('/')
           } catch (e) {
             setError(errorText(e))
             setBusy(false)
@@ -107,9 +111,15 @@ function SignIn({ busy, setBusy }: Lock) {
       ctrl.abort()
       button.replaceChildren()
     }
-  }, [attempt, setBusy])
+  }, [attempt, setBusy, retry])
   return (
     <div className="account-login">
+      {retry && !busy && !error && (
+        <p role="alert">
+          Google couldn’t complete sign-in. Try again in a pop-up with a Gmail or Google Workspace
+          account.
+        </p>
+      )}
       <div ref={host} hidden={busy || !!error} />
       {error ? (
         <>
@@ -353,6 +363,7 @@ function AccessControl({ admin, busy, setBusy }: Lock & { admin: string }) {
 
 type AccountProps = {
   user: Viewer
+  retry?: boolean
 } & (
   | { required: true }
   | {
@@ -410,7 +421,7 @@ export default function Account(props: AccountProps) {
               ? 'Use the Gmail or Google Workspace account approved by the library owner.'
               : 'Anyone with the link can view the library. Only the administrator can edit.'}
           </p>
-          <SignIn busy={busy} setBusy={setBusy} />
+          <SignIn busy={busy} setBusy={setBusy} retry={props.retry} />
         </>
       ) : user.role === 'viewer' && required ? (
         <p className="caption">

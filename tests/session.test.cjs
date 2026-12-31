@@ -20,7 +20,7 @@ function setup(t) {
     set(name, value, options) {
       assert.equal(options.httpOnly, true)
       assert.equal(options.secure, true)
-      assert.equal(options.sameSite, 'lax')
+      if (options.maxAge) assert.equal(options.sameSite, name === proofCookie ? 'none' : 'lax')
       assert.equal(options.path, '/')
       assert.equal(options.domain, undefined)
       if (!options.maxAge) jar.delete(name)
@@ -99,8 +99,47 @@ function setup(t) {
         .sign(privateKey)
     }
   }
-  return { send, jar, env, session, signer }
+  return { send, jar, env, session, signer, load }
 }
+
+test('Google form redirects require both CSRF tokens and a fresh browser-bound credential', async (t) => {
+  const { load, jar, session, signer } = setup(t)
+  const google = load('../app/api/session/google/route.ts')
+  const token = await signer()
+  const csrf = testKey()
+  async function redirect(fields, cookie, expected = '/?signin=retry') {
+    if (cookie === undefined) jar.delete('g_csrf_token')
+    else jar.set('g_csrf_token', { value: cookie })
+    const response = await google.POST(
+      new Request(origin + '/api/session/google', {
+        method: 'POST',
+        headers: { Origin: 'https://accounts.google.com', 'Sec-Fetch-Site': 'cross-site' },
+        body: new URLSearchParams(fields),
+      }),
+    )
+    assert.equal(response.status, 303)
+    assert.equal(response.headers.get('Location'), expected)
+    assert.match(response.headers.get('Cache-Control'), /private/)
+    assert.match(response.headers.get('Cache-Control'), /no-store/)
+  }
+  await redirect({ credential: await token(), g_csrf_token: csrf }, undefined)
+  await redirect({ credential: await token() }, csrf)
+  await redirect({ credential: await token(), g_csrf_token: '' }, '')
+  await redirect({ credential: await token(), g_csrf_token: csrf }, 'different')
+  await redirect({ g_csrf_token: csrf }, csrf)
+  await redirect({ credential: await token({ nonce: 'wrong' }), g_csrf_token: csrf }, csrf)
+  assert.equal(await session.currentIdentity(), null)
+  const fields = { credential: await token(), g_csrf_token: csrf }
+  await redirect(fields, csrf, '/')
+  assert.deepEqual(await session.currentIdentity(), {
+    email: 'test.account@gmail.com',
+    sub: '12345678',
+  })
+  assert.equal(jar.has(proofCookie), false)
+  jar.delete(sessionCookie)
+  await redirect(fields, csrf)
+  assert.equal(await session.currentIdentity(), null)
+})
 
 test('Google credentials create a signed seven-day identity without caching permissions', async (t) => {
   const { session, send, jar, env, signer } = setup(t)

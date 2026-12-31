@@ -150,10 +150,12 @@ export default function Library({
   initial,
   user,
   startInResources = false,
+  retry = false,
 }: {
   initial: RecordItem[]
   user: Viewer
   startInResources?: boolean
+  retry?: boolean
 }) {
   const admin = user.role === 'admin'
   const accountLabel = admin ? 'Manage access' : user.email ? 'Account settings' : 'Sign in'
@@ -172,7 +174,7 @@ export default function Library({
   const [sort, setSort] = useState(admin ? 'new' : 'abc')
   const [grid, setGrid] = useState(true)
   const [filters, setFilters] = useState(false)
-  const [panel, setPanel] = useState<Panel>({ type: 'none' })
+  const [panel, setPanel] = useState<Panel>(retry ? { type: 'account' } : { type: 'none' })
   const [message, say] = useState('')
   const [busy, setBusy] = useState(false)
   const running = useRef(false)
@@ -1082,6 +1084,7 @@ export default function Library({
       {panel.type === 'account' && (
         <Account
           user={user}
+          retry={retry}
           close={close}
           help={() => pop({ type: 'help' })}
           metronome={() => pop({ type: 'metro' })}

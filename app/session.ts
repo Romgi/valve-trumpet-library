@@ -29,7 +29,9 @@ export async function beginLogin() {
   if (!settings) return null
   const proof = randomBytes(32).toString('base64url')
   const jar = await cookies()
-  jar.set(challengeName, proof, { ...cookieOptions, maxAge: challengeLifetime })
+  // Only the short-lived challenge travels on Google's cross-site form POST.
+  // The actual signed session stays SameSite=Lax.
+  jar.set(challengeName, proof, { ...cookieOptions, sameSite: 'none', maxAge: challengeLifetime })
   return { clientId: settings.clientId, nonce: digest(proof) }
 }
 
