@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { libraryAccess } from '@/app/access'
+import { administrator, audience, visibleLibrary } from '@/app/access'
 import { validSheet, remove, failure, fetchLibrary, saveRecord } from '@/app/storage'
 import { fileKeys, partsOf, sample, samples, type Piece, type Resource } from '@/app/music'
 import { partKey } from '@/app/parts'
@@ -76,19 +76,19 @@ function ownedFiles(item: Piece | Resource) {
   return fileKeys(item).filter((key) => key.startsWith(item.id + '/') && validSheet.test(key))
 }
 
-export async function GET() {
-  const access = await libraryAccess()
-  if (!access) return failure('Sign in to use Valve.', 401)
-  return Response.json(await fetchLibrary(), {
+export async function GET(req?: Request) {
+  const { user, allowed } = await audience()
+  if (!allowed) return failure('Sign in with an approved Google account to view this library.', 403)
+  const expected = req?.headers.get('X-Valve-Role')
+  if (expected && expected !== user.role) return failure('Reload to update your access.', 403)
+  return Response.json(visibleLibrary(await fetchLibrary(), user), {
     headers: { 'Cache-Control': 'private, no-store' },
   })
 }
 
 export async function POST(req: Request) {
-  const access = await libraryAccess()
-  if (!access) return failure('Sign in to use Valve.', 401)
-  if (req.headers.get('X-Valve') !== 'library')
-    return failure('Sign in again to save changes.', 403)
+  if (!(await administrator(req)))
+    return failure('Sign in as the administrator to save changes.', 403)
   const parsed = z
     .object({ item: record, del: z.boolean().optional() })
     .safeParse(await req.json().catch(() => null))

@@ -70,12 +70,14 @@ function pref(name: string, value?: string) {
 type Show = { pieces: Piece[]; index: number; start: number }
 
 export default function Stand({
+  admin,
   show,
   resource = false,
   initialPartId,
   close,
   remember,
 }: {
+  admin: boolean
   show: Show
   resource?: boolean
   initialPartId?: string
@@ -91,7 +93,7 @@ export default function Stand({
     return map
   })
   const parts = partsOf(piece)
-  const assignedId = assignedPart(piece).id
+  const assignedId = admin ? assignedPart(piece).id : undefined
   const activePart = partFor(piece, selections.get(piece.id))
   const bookmark = partBookmark(piece, activePart)
   const pages = activePart.pages
@@ -222,28 +224,6 @@ export default function Stand({
   useEffect(() => {
     remember(piece.id, p, bookmark)
   }, [piece.id, p, bookmark])
-  // Warm the browser cache ahead of turns without decoding every full-size image.
-  useEffect(() => {
-    const ctrl = new AbortController()
-    const next = show.pieces[index + 1]
-    const upcoming = next ? partFor(next, selections.get(next.id)).pages.slice(0, 2) : []
-    // The nearby pages already mount in the reader. Never prefetch an entire study book.
-    const queue = [...upcoming, ...(!scroll && !resource ? pages.slice(p + 4) : [])]
-    async function preload() {
-      for (const src of queue) {
-        if (ctrl.signal.aborted) break
-        try {
-          const response = await fetch(imageURL(src), { signal: ctrl.signal })
-          if (!response.ok) break
-          await response.blob()
-        } catch {
-          break
-        }
-      }
-    }
-    preload()
-    return () => ctrl.abort()
-  }, [bookmark, scroll, resource])
   useEffect(() => {
     if (!bars) return
     const timer = window.setTimeout(
@@ -324,6 +304,7 @@ export default function Stand({
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
   })
+  // Mount only nearby scans. Private sheet responses cannot be cached for later turns.
   // Keep a full-height slot for every page. As each scan loads, preserve the
   // reader's position relative to the active row, even in mixed-size books.
   function fitScan(image: HTMLImageElement) {

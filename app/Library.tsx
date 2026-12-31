@@ -26,7 +26,9 @@ import {
   SlidersHorizontal,
   Star,
   Trash2,
+  UserRound,
   Users,
+  UsersRound,
   X,
 } from 'lucide-react'
 import {
@@ -41,6 +43,7 @@ import {
   dateLabel,
   today,
   plural,
+  AccessDenied,
   RecordConflict,
   request,
   sample,
@@ -60,6 +63,8 @@ import { downloadPDF } from './media'
 import { indexParts } from './parts'
 import { submitRecord } from './changes'
 import ResourceShelf from './ResourceShelf'
+import Account from './Account'
+import type { Viewer } from './permissions'
 import { asScore, asResource, categories, lastPage, type ReadingHistory } from './resources'
 
 const sorts = [
@@ -76,6 +81,9 @@ const sorts = [
   ['part', 'Instrument part'],
   ['pages', 'Most pages'],
 ]
+const readerSorts = sorts.filter(([value]) =>
+  ['used', 'abc', 'cba', 'by', 'band', 'part', 'pages'].includes(value),
+)
 const pages = ['Library', 'Favorites', 'Setlists', 'Resources'] as const
 type Tab = (typeof pages)[number]
 type Panel =
@@ -96,10 +104,12 @@ function color(s: string) {
 }
 
 function OpenPart({
+  admin,
   piece,
   score,
   open,
 }: {
+  admin: boolean
   piece: Piece
   score: ScorePart
   open: (id: string) => void
@@ -107,7 +117,10 @@ function OpenPart({
   const mine = assignedPart(piece)
   const parts = partsOf(piece)
   return (
-    <label className="open-part" title={'Open a part · My part is ' + mine.part}>
+    <label
+      className="open-part"
+      title={admin ? 'Open a part · My part is ' + mine.part : 'Open a part'}
+    >
       <Music2 size={15} />
       <strong>{score.part}</strong>
       <small>+{parts.length - 1}</small>
@@ -125,7 +138,7 @@ function OpenPart({
         {parts.map((s) => (
           <option key={s.id} value={s.id}>
             {s.part}
-            {s.id === mine.id ? ' · My part' : ''} · {plural(s.pages.length, 'page')}
+            {admin && s.id === mine.id ? ' · My part' : ''} · {plural(s.pages.length, 'page')}
           </option>
         ))}
       </select>
@@ -135,15 +148,18 @@ function OpenPart({
 
 export default function Library({
   initial,
-  name,
-  initials,
+  user,
   startInResources = false,
 }: {
   initial: RecordItem[]
-  name: string
-  initials: string
+  user: Viewer
   startInResources?: boolean
 }) {
+  const admin = user.role === 'admin'
+  const accountLabel = admin ? 'Manage access' : user.email ? 'Account settings' : 'Sign in'
+  const sortChoices = admin ? sorts : readerSorts
+  const recentKey = admin ? 'valve-recent' : 'valve-reader-recent'
+  const sortKey = admin ? 'valve-sort' : 'valve-reader-sort'
   const [data, setData] = useState(initial)
   const [tab, setTab] = useState<Tab>(startInResources ? 'Resources' : 'Library')
   const [search, setSearch] = useState('')
@@ -153,7 +169,7 @@ export default function Library({
   const [category, setCategory] = useState('')
   const [part, setPart] = useState('')
   const [onlyMine, setOnlyMine] = useState(false)
-  const [sort, setSort] = useState('new')
+  const [sort, setSort] = useState(admin ? 'new' : 'abc')
   const [grid, setGrid] = useState(true)
   const [filters, setFilters] = useState(false)
   const [panel, setPanel] = useState<Panel>({ type: 'none' })
@@ -210,11 +226,13 @@ export default function Library({
     panel.type === 'resource-details' ? resources.find((r) => r.id === panel.id) : undefined
   const resumeAt = resource ? lastPage(resource, recent) : 0
   const inResources = tab === 'Resources'
-  const dateField = sort.startsWith('received')
-    ? 'received'
-    : sort.startsWith('lastPlayed')
-      ? 'lastPlayed'
-      : null
+  const dateField = !admin
+    ? null
+    : sort.startsWith('received')
+      ? 'received'
+      : sort.startsWith('lastPlayed')
+        ? 'lastPlayed'
+        : null
   const dateHeading =
     dateField === 'received'
       ? 'Date received'
@@ -222,7 +240,9 @@ export default function Library({
         ? 'Last played'
         : undefined
   const oldestFirst = sort.endsWith('-asc')
-  const lists = data.filter((v): v is Setlist => v.kind === 'set').sort((a, b) => b.added - a.added)
+  const lists = data
+    .filter((v): v is Setlist => v.kind === 'set')
+    .sort((a, b) => (admin ? b.added - a.added : compareStrings(a.title, b.title)))
   const practice = pieces.filter((p) => sample(p.id))
   const bands = Array.from(new Set(pieces.flatMap((p) => p.bands))).sort(compareStrings)
   const composers = Array.from(new Set(pieces.map((p) => p.composer).filter(Boolean))).sort(
@@ -246,7 +266,8 @@ export default function Library({
       const scores = partsOf(p)
       const matches = (s: ScorePart) => {
         const info = parts.entries.get(s.part)!
-        if (selectedPart && (info.key !== part || (onlyMine && s.id !== mine.id))) return false
+        if (selectedPart && (info.key !== part || (admin && onlyMine && s.id !== mine.id)))
+          return false
         if (!search) return true
         const text =
           field === 'Title'
@@ -278,7 +299,10 @@ export default function Library({
             parts.entries.get(aPart.part)!.order - parts.entries.get(bPart.part)!.order || title
           )
         case 'used':
-          return (recent[b.id]?.time || 0) - (recent[a.id]?.time || 0) || b.added - a.added
+          return (
+            (recent[b.id]?.time || 0) - (recent[a.id]?.time || 0) ||
+            (admin ? b.added - a.added : title)
+          )
         case 'pages':
           return bPart.pages.length - aPart.pages.length || title
         default:
@@ -289,10 +313,19 @@ export default function Library({
   const showPartColumn = sort === 'part' || results.some(({ p }) => p.additionalParts?.length)
   const detailHeading = dateHeading ?? (showPartColumn ? 'Part' : undefined)
   useEffect(() => {
+    // Clear the previous account's view in other tabs on shared tablets.
+    function signedOut(event: StorageEvent) {
+      if (event.key === 'valve-signed-out') window.location.reload()
+    }
+    window.addEventListener('storage', signedOut)
+    return () => window.removeEventListener('storage', signedOut)
+  }, [])
+  useEffect(() => {
     try {
       setGrid(localStorage.getItem('valve-layout') !== 'list')
-      setSort(localStorage.getItem('valve-sort') || 'new')
-      setRecent(JSON.parse(localStorage.getItem('valve-recent') || '{}'))
+      const savedSort = localStorage.getItem(sortKey)
+      if (savedSort && sortChoices.some(([key]) => key === savedSort)) setSort(savedSort)
+      setRecent(JSON.parse(localStorage.getItem(recentKey) || '{}'))
     } catch {}
     return () => clearTimeout(toastTimeout.current)
   }, [])
@@ -324,25 +357,27 @@ export default function Library({
     }
   }, [show, panel.type, tab])
   useEffect(() => {
-    if (panel.type !== 'none' || show || busy) return
+    if (busy || panel.type === 'account' || (admin && (panel.type !== 'none' || show))) return
     let active: AbortController | undefined
     const refresh = () => {
       active?.abort()
       if (document.visibilityState !== 'visible') return
       active = new AbortController()
       const { signal } = active
-      request<RecordItem[]>('/api/records', { signal })
+      request<RecordItem[]>('/api/records', { signal, headers: { 'X-Valve-Role': user.role } })
         .then((list) => {
-          if (!signal.aborted) setData(list)
+          if (!signal.aborted && panel.type === 'none' && !show) setData(list)
         })
-        .catch(() => {})
+        .catch((error) => {
+          if (!signal.aborted && error instanceof AccessDenied) window.location.reload()
+        })
     }
     document.addEventListener('visibilitychange', refresh)
     return () => {
       active?.abort()
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [panel, show, busy])
+  }, [admin, panel, show, busy, user.role])
   function layout(g: boolean) {
     setGrid(g)
     try {
@@ -358,7 +393,7 @@ export default function Library({
         [bookmark]: { page: n, time },
       }
       try {
-        localStorage.setItem('valve-recent', JSON.stringify(next))
+        localStorage.setItem(recentKey, JSON.stringify(next))
       } catch {}
       return next
     })
@@ -376,6 +411,7 @@ export default function Library({
     setShow({ pieces: [asScore(r)], index: 0, start, resource: true })
   }
   async function store(item: RecordItem, del = false) {
+    if (!admin) throw new Error('Only the library owner can save changes.')
     // Editors retain the snapshot they opened with, even if a newer save arrives.
     const base =
       panel.type === 'piece'
@@ -418,6 +454,7 @@ export default function Library({
     })
   }
   function add() {
+    if (!admin) return
     if (inResources) pop({ type: 'resource' })
     else if (tab === 'Setlists' && pieces.length) pop({ type: 'set' })
     else pop({ type: 'piece' })
@@ -460,7 +497,7 @@ export default function Library({
   )
   return (
     <>
-      <div inert={!!show} className="library">
+      <div inert={!!show} className={admin ? 'library' : 'library read-only'}>
         <header className="top">
           <div className="wrap">
             <button className="brand" onClick={() => navigate('Library')} aria-label="Valve home">
@@ -468,15 +505,17 @@ export default function Library({
               Valve
             </button>
             <nav aria-label="Music">
-              {pages.map((t) => (
-                <button
-                  key={t}
-                  aria-current={tab === t ? 'page' : undefined}
-                  onClick={() => navigate(t)}
-                >
-                  {t}
-                </button>
-              ))}
+              {pages
+                .filter((t) => admin || t !== 'Favorites')
+                .map((t) => (
+                  <button
+                    key={t}
+                    aria-current={tab === t ? 'page' : undefined}
+                    onClick={() => navigate(t)}
+                  >
+                    {t}
+                  </button>
+                ))}
             </nav>
             <div className="utilities">
               <button
@@ -496,12 +535,12 @@ export default function Library({
                 <CircleHelp />
               </button>
               <button
-                className="profile"
-                title="Library settings"
-                aria-label="Library settings"
+                className={admin || user.email ? 'profile' : 'secondary sign-in'}
+                title={accountLabel}
+                aria-label={accountLabel}
                 onClick={() => pop({ type: 'account' })}
               >
-                {initials || 'V'}
+                {admin ? <UsersRound /> : user.email ? <UserRound /> : 'Sign in'}
               </button>
             </div>
           </div>
@@ -509,17 +548,20 @@ export default function Library({
         <main className="wrap">
           <div className="title-row">
             <h1>{tab === 'Library' ? 'Music library' : tab}</h1>
-            <button className="primary add-piece" onClick={add}>
-              <Plus size={21} />
-              {inResources
-                ? 'Add resource'
-                : tab === 'Setlists' && pieces.length
-                  ? 'New setlist'
-                  : 'Add piece'}
-            </button>
+            {admin && (
+              <button className="primary add-piece" onClick={add}>
+                <Plus size={21} />
+                {inResources
+                  ? 'Add resource'
+                  : tab === 'Setlists' && pieces.length
+                    ? 'New setlist'
+                    : 'Add piece'}
+              </button>
+            )}
           </div>
           {inResources && (
             <ResourceShelf
+              admin={admin}
               resources={resources}
               recent={recent}
               search={search}
@@ -610,7 +652,7 @@ export default function Library({
                           if (!v) setOnlyMine(false)
                         }}
                       />
-                      {selectedPart && pieces.some((p) => p.additionalParts?.length) && (
+                      {admin && selectedPart && pieces.some((p) => p.additionalParts?.length) && (
                         <label className="only-mine">
                           <input
                             type="checkbox"
@@ -668,10 +710,10 @@ export default function Library({
                   change={(v) => {
                     setSort(v)
                     try {
-                      localStorage.setItem('valve-sort', v)
+                      localStorage.setItem(sortKey, v)
                     } catch {}
                   }}
-                  options={sorts}
+                  options={sortChoices}
                 />
                 {views}
               </div>
@@ -681,7 +723,7 @@ export default function Library({
                     {plural(results.length, 'piece')}
                     {composer ? ' by ' + composer : ''}
                     {selectedPart && ' · ' + selectedPart}
-                    {selectedPart && onlyMine && ' · My part'}
+                    {admin && selectedPart && onlyMine && ' · My part'}
                   </span>
                   <button onClick={reset}>
                     Clear filters <X size={15} />
@@ -727,16 +769,18 @@ export default function Library({
                       >
                         <Ellipsis size={22} />
                       </button>
-                      <button
-                        className="star icon-btn"
-                        aria-pressed={p.favorite}
-                        title={p.favorite ? 'Remove from favorites' : 'Add to favorites'}
-                        aria-label={'Favorite ' + p.title}
-                        disabled={busy}
-                        onClick={() => favorite(p)}
-                      >
-                        <Star size={18} fill={p.favorite ? 'currentColor' : 'none'} />
-                      </button>
+                      {admin && (
+                        <button
+                          className="star icon-btn"
+                          aria-pressed={p.favorite}
+                          title={p.favorite ? 'Remove from favorites' : 'Add to favorites'}
+                          aria-label={'Favorite ' + p.title}
+                          disabled={busy}
+                          onClick={() => favorite(p)}
+                        >
+                          <Star size={18} fill={p.favorite ? 'currentColor' : 'none'} />
+                        </button>
+                      )}
                       <div className="meta">
                         {!p.bands.length ? (
                           <span>No band</span>
@@ -758,7 +802,12 @@ export default function Library({
                       </div>
                       <div className="catalog-extra">
                         {!!p.additionalParts?.length && (
-                          <OpenPart piece={p} score={score} open={(id) => perform([p], 0, 0, id)} />
+                          <OpenPart
+                            admin={admin}
+                            piece={p}
+                            score={score}
+                            open={(id) => perform([p], 0, 0, id)}
+                          />
                         )}
                         {!p.additionalParts?.length &&
                           !dateField &&
@@ -803,22 +852,26 @@ export default function Library({
                 <section className="set" key={s.id}>
                   <div className="set-heading">
                     <h2>{s.title}</h2>
-                    <button
-                      className="icon-btn"
-                      title="Edit setlist"
-                      aria-label="Edit setlist"
-                      onClick={() => pop({ type: 'set', s })}
-                    >
-                      <Pencil size={19} />
-                    </button>
-                    <button
-                      className="icon-btn"
-                      title="Delete setlist"
-                      aria-label="Delete setlist"
-                      onClick={() => pop({ type: 'delete', item: s })}
-                    >
-                      <Trash2 size={19} />
-                    </button>
+                    {admin && (
+                      <>
+                        <button
+                          className="icon-btn"
+                          title="Edit setlist"
+                          aria-label="Edit setlist"
+                          onClick={() => pop({ type: 'set', s })}
+                        >
+                          <Pencil size={19} />
+                        </button>
+                        <button
+                          className="icon-btn"
+                          title="Delete setlist"
+                          aria-label="Delete setlist"
+                          onClick={() => pop({ type: 'delete', item: s })}
+                        >
+                          <Trash2 size={19} />
+                        </button>
+                      </>
+                    )}
                     <button
                       className="secondary"
                       disabled={!seq.length}
@@ -842,11 +895,24 @@ export default function Library({
                       <ChevronRight />
                     </button>
                   ))}
-                  {!seq.length && <p>Edit the setlist to add music.</p>}
+                  {!seq.length && (
+                    <p>{admin ? 'Edit the setlist to add music.' : 'This setlist is empty.'}</p>
+                  )}
                 </section>
               )
             })}
-          {none && (
+          {none && !admin && !filtered && (
+            <section className="empty">
+              {tab === 'Setlists' ? <ListMusic /> : <FileMusic />}
+              <h2>{tab === 'Setlists' ? 'No setlists yet' : 'No pieces yet'}</h2>
+              <p>
+                {tab === 'Setlists'
+                  ? 'Shared setlists will appear here.'
+                  : 'Shared pieces will appear here.'}
+              </p>
+            </section>
+          )}
+          {none && (admin || filtered) && (
             <section className="empty">
               {tab === 'Setlists' ? (
                 <ListMusic />
@@ -904,12 +970,12 @@ export default function Library({
               <span>
                 Includes {plural(practice.length, 'practice arrangement')} with example bands.
               </span>
-              <button onClick={() => pop({ type: 'clear' })}>Remove examples</button>
+              {admin && <button onClick={() => pop({ type: 'clear' })}>Remove examples</button>}
             </footer>
           )}
         </main>
       </div>
-      {panel.type === 'piece' && (
+      {admin && panel.type === 'piece' && (
         <Editor
           original={panel.p}
           initialPartId={panel.partId}
@@ -926,7 +992,7 @@ export default function Library({
           nextCover={pieces.length % 16}
         />
       )}
-      {panel.type === 'resource' && (
+      {admin && panel.type === 'resource' && (
         <Editor
           resource
           original={panel.original && asScore(panel.original)}
@@ -945,7 +1011,7 @@ export default function Library({
           }}
         />
       )}
-      {panel.type === 'set' && (
+      {admin && panel.type === 'set' && (
         <SetEditor
           original={panel.s}
           include={panel.p}
@@ -974,9 +1040,10 @@ export default function Library({
             </p>
             <h3>Choose your part</h3>
             <p>
-              The first part you add becomes My part. Use Edit piece and parts to add another score
-              or change your assignment. Tap a part name in the library or on the stand to switch
-              scores without changing your assignment. Setlists start with My part.
+              {admin &&
+                'The first part you add becomes My part. Use Edit piece and parts to add another score or change your assignment. '}
+              Tap a part name in the library or on the stand to switch scores.
+              {admin && ' Setlists start with My part.'}
             </p>
             <h3>Turn a page</h3>
             <p>
@@ -1000,41 +1067,26 @@ export default function Library({
             </p>
             <h3>Practice with resources</h3>
             <p>
-              Add a book, scale sheet or exercise in Resources. Choose a category or type your own.
-              Tap a cover to resume on this device. Open its options to start from page 1.
+              {admin &&
+                'Add a book, scale sheet or exercise in Resources. Choose a category or type your own. '}
+              Tap a resource cover to resume on this device. Open its options to start from page 1.
             </p>
             <h3>Before a performance</h3>
             <p>
-              Open the music while connected. The reader asks supported devices to stay awake. For a
-              backup, use Download PDF in the piece options.
+              Open the music while connected. The reader asks supported devices to stay awake.
+              {admin && ' For a backup, use Download PDF in the piece options.'}
             </p>
           </div>
         </Modal>
       )}
       {panel.type === 'account' && (
-        <Modal title="Library settings" close={close}>
-          <p className="identity">Library owner · {name}</p>
-          <div className="action-list">
-            <button onClick={() => pop({ type: 'help' })}>
-              <CircleHelp />
-              Performance controls
-            </button>
-            <button onClick={() => pop({ type: 'metro' })}>
-              <Metro />
-              Metronome
-            </button>
-            {practice.length > 0 && (
-              <button onClick={() => pop({ type: 'clear' })}>
-                <Trash2 />
-                Remove practice arrangements
-              </button>
-            )}
-          </div>
-          <p className="caption">
-            Your music, resources and setlists are stored in your private Vercel project. Reading
-            preferences and the last page you opened stay on this device.
-          </p>
-        </Modal>
+        <Account
+          user={user}
+          close={close}
+          help={() => pop({ type: 'help' })}
+          metronome={() => pop({ type: 'metro' })}
+          clearSamples={admin && practice.length ? () => pop({ type: 'clear' }) : undefined}
+        />
       )}
       {resource && (
         <Modal title="Resource details" close={close} busy={busy}>
@@ -1048,7 +1100,7 @@ export default function Library({
               </small>
             </div>
           </div>
-          {resource.notes && <p className="notes">{resource.notes}</p>}
+          {admin && resource.notes && <p className="notes">{resource.notes}</p>}
           <button className="primary full" disabled={busy} onClick={() => readResource(resource)}>
             <BookOpen size={19} />
             {resumeAt ? 'Resume on page ' + (resumeAt + 1) : 'Open resource'}
@@ -1059,30 +1111,37 @@ export default function Library({
                 <BookOpen /> Start from page 1
               </button>
             )}
-            <button disabled={busy} onClick={() => pop({ type: 'resource', original: resource })}>
-              <Pencil />
-              Edit resource
-            </button>
-            <button
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  await downloadPDF(resource.title, resource.pages.map(imageURL))
-                  close()
-                })
-              }
-            >
-              <Download />
-              {busy ? 'Working…' : 'Download PDF'}
-            </button>
-            <button
-              className="red"
-              disabled={busy}
-              onClick={() => pop({ type: 'delete', item: resource })}
-            >
-              <Trash2 />
-              Delete resource
-            </button>
+            {admin && (
+              <>
+                <button
+                  disabled={busy}
+                  onClick={() => pop({ type: 'resource', original: resource })}
+                >
+                  <Pencil />
+                  Edit resource
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      await downloadPDF(resource.title, resource.pages.map(imageURL))
+                      close()
+                    })
+                  }
+                >
+                  <Download />
+                  {busy ? 'Working…' : 'Download PDF'}
+                </button>
+                <button
+                  className="red"
+                  disabled={busy}
+                  onClick={() => pop({ type: 'delete', item: resource })}
+                >
+                  <Trash2 />
+                  Delete resource
+                </button>
+              </>
+            )}
           </div>
           {err && <p role="alert">{err}</p>}
         </Modal>
@@ -1097,8 +1156,7 @@ export default function Library({
               <small>
                 {multiple
                   ? plural(partsOf(details).length, 'part') +
-                    ' · My part is ' +
-                    assignedPart(details).part
+                    (admin ? ' · My part is ' + assignedPart(details).part : '')
                   : [detailPart.part, plural(detailPart.pages.length, 'page')]
                       .filter(Boolean)
                       .join(' · ')}
@@ -1117,11 +1175,11 @@ export default function Library({
                   s.part +
                     ' · ' +
                     plural(s.pages.length, 'page') +
-                    (s.id === assignedPart(details).id ? ' · My part' : ''),
+                    (admin && s.id === assignedPart(details).id ? ' · My part' : ''),
                 ])}
                 change={(partId) => pop({ type: 'details', id: details.id, partId })}
               />
-              {detailPart.id !== assignedPart(details).id && (
+              {admin && detailPart.id !== assignedPart(details).id && (
                 <button
                   className="plain"
                   disabled={busy}
@@ -1132,17 +1190,19 @@ export default function Library({
               )}
             </div>
           )}
-          <dl className="piece-dates">
-            <div>
-              <dt>Date received</dt>
-              <dd>{dateLabel(details.received)}</dd>
-            </div>
-            <div>
-              <dt>Last played</dt>
-              <dd>{dateLabel(details.lastPlayed)}</dd>
-            </div>
-          </dl>
-          {details.notes && <p className="notes">{details.notes}</p>}
+          {admin && (
+            <dl className="piece-dates">
+              <div>
+                <dt>Date received</dt>
+                <dd>{dateLabel(details.received)}</dd>
+              </div>
+              <div>
+                <dt>Last played</dt>
+                <dd>{dateLabel(details.lastPlayed)}</dd>
+              </div>
+            </dl>
+          )}
+          {admin && details.notes && <p className="notes">{details.notes}</p>}
           {sample(details.id) && <p className="caption">Practice arrangement · Example library</p>}
           <button
             className="primary full"
@@ -1153,56 +1213,64 @@ export default function Library({
             <span className="perform-part">Perform{multiple && ' ' + detailPart.part}</span>
           </button>
           <div className="action-list">
-            <button
-              disabled={busy || details.lastPlayed === today()}
-              onClick={() => run(() => store({ ...details, lastPlayed: today() }))}
-            >
-              {details.lastPlayed === today() ? <Check /> : <CalendarCheck />}
-              {details.lastPlayed === today() ? 'Played today' : 'Mark as played today'}
-            </button>
+            {admin && (
+              <button
+                disabled={busy || details.lastPlayed === today()}
+                onClick={() => run(() => store({ ...details, lastPlayed: today() }))}
+              >
+                {details.lastPlayed === today() ? <Check /> : <CalendarCheck />}
+                {details.lastPlayed === today() ? 'Played today' : 'Mark as played today'}
+              </button>
+            )}
             {last > 0 && last < detailPart.pages.length && (
               <button disabled={busy} onClick={() => perform([details], 0, last, detailPart.id)}>
                 <BookOpen />
                 Resume on page {last + 1}
               </button>
             )}
-            <button
-              disabled={busy}
-              onClick={() => pop({ type: 'piece', p: details, partId: detailPart.id })}
-            >
-              <Pencil />
-              Edit piece and parts
-            </button>
-            <button disabled={busy} onClick={() => pop({ type: 'add', p: details })}>
-              <ListMusic />
-              Add to setlist
-            </button>
-            <button
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  const title = multiple ? details.title + ' - ' + detailPart.part : details.title
-                  await downloadPDF(title, detailPart.pages.map(imageURL))
-                  close()
-                })
-              }
-            >
-              <Download />
-              {busy ? 'Working…' : multiple ? 'Download selected part as PDF' : 'Download PDF'}
-            </button>
-            <button
-              className="red"
-              disabled={busy}
-              onClick={() => pop({ type: 'delete', item: details })}
-            >
-              <Trash2 />
-              Delete piece
-            </button>
+            {admin && (
+              <>
+                <button
+                  disabled={busy}
+                  onClick={() => pop({ type: 'piece', p: details, partId: detailPart.id })}
+                >
+                  <Pencil />
+                  Edit piece and parts
+                </button>
+                <button disabled={busy} onClick={() => pop({ type: 'add', p: details })}>
+                  <ListMusic />
+                  Add to setlist
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      const title = multiple
+                        ? details.title + ' - ' + detailPart.part
+                        : details.title
+                      await downloadPDF(title, detailPart.pages.map(imageURL))
+                      close()
+                    })
+                  }
+                >
+                  <Download />
+                  {busy ? 'Working…' : multiple ? 'Download selected part as PDF' : 'Download PDF'}
+                </button>
+                <button
+                  className="red"
+                  disabled={busy}
+                  onClick={() => pop({ type: 'delete', item: details })}
+                >
+                  <Trash2 />
+                  Delete piece
+                </button>
+              </>
+            )}
           </div>
           {err && <p role="alert">{err}</p>}
         </Modal>
       )}
-      {panel.type === 'add' && (
+      {admin && panel.type === 'add' && (
         <Modal title="Add to setlist" close={close} busy={busy}>
           <div className="action-list">
             <button disabled={busy} onClick={() => pop({ type: 'set', p: panel.p })}>
@@ -1229,7 +1297,7 @@ export default function Library({
           {err && <p role="alert">{err}</p>}
         </Modal>
       )}
-      {(deleteItem || panel.type === 'clear') && (
+      {admin && (deleteItem || panel.type === 'clear') && (
         <Modal
           title={
             deleteItem
@@ -1282,6 +1350,7 @@ export default function Library({
       )}
       {show && (
         <Stand
+          admin={admin}
           show={show}
           resource={show.resource}
           initialPartId={show.initialPartId}

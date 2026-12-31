@@ -128,12 +128,15 @@ export class RecordConflict extends Error {
     this.current = current
   }
 }
+export class AccessDenied extends Error {}
 
 export async function request<T>(url: string, init: RequestInit) {
   const r = await fetch(url, { ...init, headers: { ...init.headers, 'X-Valve': 'library' } })
   if (r.redirected || !r.headers.get('content-type')?.includes('application/json'))
     throw Error('Couldn’t reach the library. Check your connection and sign-in, then try again.')
   const data = (await r.json()) as T & { error?: string; current?: RecordItem }
+  if (r.status === 401 || r.status === 403)
+    throw new AccessDenied(data.error || 'Sign in with an approved account.')
   if (r.status === 409 && data.error && data.current)
     throw new RecordConflict(data.error, data.current)
   if (!r.ok) throw Error(data.error || 'Couldn’t save. Please try again.')

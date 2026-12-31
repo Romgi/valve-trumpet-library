@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation'
+import Account from './Account'
 import Library from './Library'
-import { libraryAccess } from './access'
+import { libraryAccess, audience, visibleLibrary } from './access'
 import { fetchLibrary } from './storage'
 
 export const dynamic = 'force-dynamic'
@@ -11,21 +12,26 @@ export default async function Home({
   searchParams: Promise<{ view?: string | string[] }>
 }) {
   if (!(await libraryAccess())) notFound()
-  const startInResources = (await searchParams).view === 'resources'
-  const name = process.env.VALVE_OWNER_NAME?.trim() || 'Library owner'
-  const initials = name
-    .split(/[. _-]+/)
-    .filter(Boolean)
-    .map((w) => w[0])
-    .slice(0, 2)
-    .join('')
-    .toUpperCase()
+  const { user, allowed } = await audience()
   return (
-    <Library
-      name={name}
-      initials={initials}
-      initial={await fetchLibrary()}
-      startInResources={startInResources}
-    />
+    <>
+      {allowed ? (
+        <Library
+          user={user}
+          initial={visibleLibrary(await fetchLibrary(), user)}
+          startInResources={(await searchParams).view === 'resources'}
+        />
+      ) : (
+        <main className="sign-in-page">
+          <div className="brand">
+            <img src="/favicon.svg" alt="" /> Valve
+          </div>
+          <Account user={user} required />
+        </main>
+      )}
+      <div className="privacy-link">
+        <a href="/privacy">Privacy policy</a>
+      </div>
+    </>
   )
 }

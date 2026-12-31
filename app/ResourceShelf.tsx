@@ -46,6 +46,7 @@ function Books() {
 }
 
 export default function Resources({
+  admin,
   resources,
   recent,
   search,
@@ -62,6 +63,7 @@ export default function Resources({
   pin,
   add,
 }: {
+  admin: boolean
   resources: Resource[]
   recent: ReadingHistory
   search: string
@@ -78,11 +80,13 @@ export default function Resources({
   pin: (r: Resource) => void
   add: () => void
 }) {
-  const [sort, setSort] = useState('new')
+  const sortKey = admin ? 'valve-resource-sort' : 'valve-reader-resource-sort'
+  const sortChoices = admin ? sorts : sorts.filter(([key]) => key !== 'new')
+  const [sort, setSort] = useState(admin ? 'new' : 'title')
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('valve-resource-sort')
-      if (saved && sorts.some(([id]) => id === saved)) setSort(saved)
+      const saved = localStorage.getItem(sortKey)
+      if (saved && sortChoices.some(([id]) => id === saved)) setSort(saved)
     } catch {}
   }, [])
   const types = categories(resources).sort(compareStrings)
@@ -92,14 +96,19 @@ export default function Resources({
     return (
       <section className="empty resource-empty">
         <Books />
-        <h2>Study books, scales and more</h2>
-        <p>
-          Keep your practice materials together. Add PDFs or photos and pick up where you left off
-          on this device.
-        </p>
-        <button className="secondary" onClick={add}>
-          Add your first resource
-        </button>
+        <h2>{admin ? 'Study books, scales and more' : 'No resources yet'}</h2>
+        {!admin && <p>Shared study books and scale sheets will appear here.</p>}
+        {admin && (
+          <>
+            <p>
+              Keep your practice materials together. Add PDFs or photos and pick up where you left
+              off on this device.
+            </p>
+            <button className="secondary" onClick={add}>
+              Add your first resource
+            </button>
+          </>
+        )}
       </section>
     )
   return (
@@ -113,7 +122,7 @@ export default function Resources({
             value={search}
             onChange={(e) => changeSearch(e.target.value)}
             aria-label="Search resources"
-            placeholder="Search by title, author or notes"
+            placeholder={admin ? 'Search by title, author or notes' : 'Search by title or author'}
           />
           {search && (
             <button
@@ -141,11 +150,11 @@ export default function Resources({
           change={(v) => {
             setSort(v)
             try {
-              localStorage.setItem('valve-resource-sort', v)
+              localStorage.setItem(sortKey, v)
             } catch {}
           }}
           icon={<ArrowDownWideNarrow size={19} />}
-          options={sorts}
+          options={sortChoices}
         />
         {views}
       </div>
@@ -208,16 +217,18 @@ export default function Resources({
                 >
                   <Ellipsis size={22} />
                 </button>
-                <button
-                  className="icon-btn star pin"
-                  disabled={busy}
-                  aria-pressed={r.favorite}
-                  aria-label={pinLabel + ' · ' + r.title}
-                  title={pinLabel}
-                  onClick={() => pin(r)}
-                >
-                  <Pin size={17} fill={r.favorite ? 'currentColor' : 'none'} />
-                </button>
+                {admin && (
+                  <button
+                    className="icon-btn star pin"
+                    disabled={busy}
+                    aria-pressed={r.favorite}
+                    aria-label={pinLabel + ' · ' + r.title}
+                    title={pinLabel}
+                    onClick={() => pin(r)}
+                  >
+                    <Pin size={17} fill={r.favorite ? 'currentColor' : 'none'} />
+                  </button>
+                )}
                 <div className="meta">
                   <button
                     className="band"

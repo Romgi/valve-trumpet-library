@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
 import './editor.css'
+import './account.css'
 import './stand.css'
 
 export const metadata: Metadata = {

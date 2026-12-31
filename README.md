@@ -1,6 +1,6 @@
 # Valve
 
-A private, single-owner trumpet music library for tablet and desktop. Search by title, composer or band, organize setlists, and track the dates you received and last played each piece. Add PDF pages and photos in sequence, rotate or reorder them, and choose a print or upload your own cover.
+A single-owner trumpet music library for tablet and desktop. Search by title, composer or band, organize setlists, and track the dates you received and last played each piece. Add PDF pages and photos in sequence, rotate or reorder them, and choose a print or upload your own cover.
 
 ## Instrument parts
 
@@ -20,14 +20,20 @@ Tap a cover to resume on this device. Under the three-dot menu, choose **Start f
 
 Open a score and enter full screen. Use the left and right sides to turn, or switch to continuous scrolling. Two-page mode advances one sheet at a time. The center reveals the controls. Reading preferences and resume positions stay on the device.
 
+## Sharing
+
+The public link opens a read-only library. Readers can search pieces, switch parts, play setlists and open resources. The server omits personal notes, dates, favorites, assignments and access settings from their responses. The browser can still capture anything displayed on a page, including handwritten notes already in an image. Only share files meant for the audience.
+
+Choose **Sign in** and use the administrator's Google account to edit. Under **Manage access → Who can view**, choose **Anyone with the link** or **Only approved accounts**. The latter limits reading to the owner and the Gmail or Google Workspace accounts on the approved list. Adding or removing a reader sends no email. No reader can edit. Access checks apply to each new request. Changing access cannot recall pages already received. Signing out reloads other open Valve tabs on that device, so save any drafts first.
+
 ## Hosting
 
-Valve uses Next.js with Node.js 24. Its access boundary is **Vercel Authentication on All Deployments**, including production domains. Everyone allowed through that boundary can edit the same library. Keep access restricted to the owner. Do not expose the server directly or enable a public alias without adding application authentication.
+Valve uses Next.js on Node.js 24. Start with Vercel Authentication on **All Deployments**. Keep earlier builds without app authentication behind Vercel protection, including during any rollback.
 
-1. Import this repository as a Next.js project in Vercel. Enable Vercel Authentication for **All Deployments** before enabling the app.
-2. Connect a dedicated **private** Vercel Blob store. The SDK uses the credentials injected by the integration. Keep all credentials server-side.
-3. Set the production environment variable `VALVE_PRIVATE_PROJECT=enabled` after verifying protection. Optionally set `VALVE_OWNER_NAME` for the account menu. The flag is a configuration check, not a password. Unconfigured deployments and Vercel previews cannot access the library through the app.
-4. Deploy the main branch. Verify a signed-out request to the production domain requires Vercel sign-in before uploading music.
+1. Connect a dedicated **private** Vercel Blob store. Keep all credentials server-side. Only deploy with production data on a trusted project.
+2. Register a Google web OAuth client with the exact production origin as its authorized JavaScript origin. Set the application homepage and its `/privacy` URL in Google Auth Platform. Sign-in uses a Google Identity Services popup and requires no OAuth client secret.
+3. Configure production-only environment variables. Set `VALVE_PRIVATE_PROJECT=enabled`, `GOOGLE_CLIENT_ID`, `VALVE_ADMIN_EMAIL` and a sensitive `VALVE_SESSION_SECRET` generated from at least 32 random bytes encoded as base64url. Only the verified owner address can make changes. Set `VALVE_PUBLIC_READ=enabled` to begin with public viewing. Otherwise access starts restricted. Saved settings in `permissions/readers.json` take precedence. Previews cannot access the library.
+4. Verify the production domain points to the build with application authentication before switching to Vercel Standard Protection for generated deployments. Verify that the public domain enforces the selected viewing policy, rejects anonymous writes and keeps the sharing settings private. Restore **All Deployments** before reverting to an earlier build without these checks.
 
 The eight removable practice pieces are bundled in `app/practice.json` and `public/scores`. Edits and setlists live in `music/catalog.json` in Blob. Uploaded pages and covers are private JPEG objects under each piece ID. Valve checks catalog versions on write to avoid silently replacing concurrent edits. A new store starts an independent library.
 
@@ -35,7 +41,7 @@ If a save is interrupted, leave the editor open and tap Save again. Valve reuses
 
 ## Local development
 
-Use a separate private development Blob store with no personal data. Place its `BLOB_READ_WRITE_TOKEN` and `VALVE_PRIVATE_PROJECT=enabled` in an untracked `.env.local`. Use only a trusted machine and bind to loopback, since the Vercel login screen runs on the hosted platform.
+Use a separate private development Blob store with no personal data. Place its `BLOB_READ_WRITE_TOKEN` and `VALVE_PRIVATE_PROJECT=enabled` in an untracked `.env.local`. For local reading, set `VALVE_PUBLIC_READ=enabled`. Use a separate development OAuth client, session secret and admin address to test editing on a trusted local origin that supports Secure cookies.
 
 ```sh
 npm ci

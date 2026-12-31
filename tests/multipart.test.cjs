@@ -11,7 +11,14 @@ const ts = local('typescript')
 globalThis.fetch = () => {
   throw Error('Unexpected external request')
 }
-const env = { NODE_ENV: 'production', VERCEL_ENV: 'production', VERCEL: '1' }
+const owner = 'test-admin@gmail.com'
+let account = owner
+const env = {
+  NODE_ENV: 'production',
+  VERCEL_ENV: 'production',
+  VERCEL: '1',
+  VALVE_ADMIN_EMAIL: owner,
+}
 const store = new Map()
 const catalog = 'music/catalog.json'
 let generation = 0
@@ -20,7 +27,7 @@ const blob = {
   BlobPreconditionFailedError,
   async get(key, options) {
     assert.equal(options.access, 'private')
-    if (key === catalog) {
+    if (key.endsWith('.json')) {
       assert.equal(options.useCache, false)
       assert.equal(options.headers['accept-encoding'], 'identity')
     }
@@ -35,7 +42,7 @@ const blob = {
   async put(key, data, options) {
     assert.equal(options.access, 'private')
     assert.equal(options.addRandomSuffix, false)
-    assert.equal(options.contentType, key === catalog ? 'application/json' : 'image/jpeg')
+    assert.equal(options.contentType, key.endsWith('.json') ? 'application/json' : 'image/jpeg')
     if (options.ifMatch && options.ifMatch !== store.get(key)?.etag) {
       throw new BlobPreconditionFailedError()
     }
@@ -69,6 +76,11 @@ function load(file) {
     },
   }).outputText
   function scopedRequire(name) {
+    if (name === './session' || name === '@/app/session')
+      return {
+        normalizeEmail: (email) => email.trim().toLowerCase(),
+        currentIdentity: async () => (account ? { email: account, sub: 'test-only' } : null),
+      }
     if (name === '@vercel/blob') return blob
     if (name === 'zod') return local('zod')
     if (name === 'server-only') return {}
@@ -89,7 +101,7 @@ const { samples, partsOf, partFor, assignedPart, withParts, partBookmark } = loa
 )
 const endpoint = 'https://valve.invalid/api/'
 const page = Buffer.from([255, 216, 255, 217])
-const headers = { 'X-Valve': 'library' }
+const headers = { 'X-Valve': 'library', Origin: 'https://valve.invalid' }
 function save(item, del = false, valid = true) {
   return records.POST(
     new Request(endpoint + 'records', {
@@ -249,7 +261,12 @@ function isolatedLibrary(t) {
   store.clear()
   t.mock.method(globalThis, 'fetch', (url, init) => {
     assert.equal(url, '/api/records')
-    return records.POST(new Request(endpoint + 'records', init))
+    return records.POST(
+      new Request(endpoint + 'records', {
+        ...init,
+        headers: { ...init.headers, Origin: 'https://valve.invalid' },
+      }),
+    )
   })
 }
 
@@ -535,4 +552,141 @@ test('resource browsing remembers position, custom categories, notes, and pins',
   assert.equal(lastPage(book, recent), 1)
   assert.equal(lastPage(sheet, recent), 0)
   assert.equal(lastPage({ ...book, pages: ['a'] }, recent), 0)
+})
+
+const access = load(path.join(root, 'app/api/access/route'))
+function settings(change, extra = headers) {
+  const method = change ? 'POST' : 'GET'
+  return access[method](
+    new Request(endpoint + 'access', { method, headers: extra, body: JSON.stringify(change) }),
+  )
+}
+test('visitors see every published score, part, setlist and resource with no owner data or writes', async (t) => {
+  isolatedLibrary(t)
+  t.after(() => {
+    account = owner
+    delete env.VALVE_PUBLIC_READ
+  })
+  env.VALVE_PUBLIC_READ = 'enabled'
+  const id = 'public-example'
+  const [main, second, cover, draft] = await Promise.all(
+    Array.from({ length: 4 }, async () => (await ok(upload(id))).key),
+  )
+  const added = 1777777777777
+  const piece = await ok(
+    save({
+      ...samples[0],
+      id,
+      added,
+      pages: [main],
+      part: 'Trumpet 1',
+      customCover: { key: cover, position: 22 },
+      favorite: true,
+      assignedPartId: 'second',
+      additionalParts: [{ id: 'second', part: 'Cornet 2', pages: [second] }],
+      received: '2026-01-01',
+      lastPlayed: '2026-02-01',
+      notes: 'Private rehearsal',
+    }),
+  )
+  const bookPage = (await ok(upload('book'))).key
+  await ok(
+    save({
+      kind: 'resource',
+      id: 'book',
+      title: 'Scales',
+      category: 'Practice',
+      author: '',
+      favorite: true,
+      notes: 'Private scales',
+      cover: 1,
+      added,
+      revision: 0,
+      pages: [bookPage],
+    }),
+  )
+  await ok(save({ kind: 'set', id: 'concert', title: 'Concert', items: [id], added, revision: 0 }))
+  const badOrigin = { ...headers, Origin: 'https://other.invalid' }
+  await status(upload(id, page, badOrigin), 403)
+  await status(settings({ action: 'visibility', publicRead: false }, badOrigin), 403)
+  await status(save(piece, false, false), 403)
+  assert.equal((await ok(records.GET())).find((item) => item.id === id).notes, piece.notes)
+  await status(download(draft), 200)
+  const version = generation
+  for (const visitor of [null, 'someone@gmail.com']) {
+    account = visitor
+    const res = await records.GET()
+    assert.match(res.headers.get('Cache-Control'), /no-store/)
+    const all = await ok(res)
+    assert.doesNotMatch(
+      JSON.stringify(all),
+      /Private|assignedPartId|lastPlayed|received|2026-01-01|2026-02-01|1777777777777|@gmail.com/,
+    )
+    const visible = all.find((item) => item.id === id)
+    assert.equal(visible.favorite, false)
+    assert.deepEqual(
+      partsOf(visible).map((part) => part.pages),
+      [[main], [second]],
+    )
+    assert.deepEqual(all.find((item) => item.id === 'concert').items, [id])
+    assert.deepEqual(all.find((item) => item.id === 'book').pages, [bookPage])
+    for (const key of [main, second, cover, bookPage]) {
+      const sheet = await download(key)
+      assert.equal(sheet.status, 200)
+      assert.match(sheet.headers.get('Cache-Control'), /no-store/)
+    }
+    await status(download(draft), 404)
+    await status(settings(), 403)
+    await status(settings({ action: 'add', email: 'someone@gmail.com' }), 403)
+    await status(upload(id), 403)
+    await status(save(piece), 403)
+    await status(save(piece, true), 403)
+  }
+  assert.equal(generation, version)
+})
+
+test('restricted mode takes effect on every request, grants read only and revokes immediately', async (t) => {
+  isolatedLibrary(t)
+  t.after(() => {
+    account = owner
+    delete env.VALVE_PUBLIC_READ
+    env.VERCEL_ENV = 'production'
+  })
+  env.VALVE_PUBLIC_READ = 'enabled'
+  const email = 'reader@gmail.com'
+  const id = 'restricted-test'
+  const key = (await ok(upload(id))).key
+  const piece = await ok(save({ ...samples[0], id, pages: [key], notes: 'Private text' }))
+  assert.deepEqual(await ok(settings()), { readers: [], publicRead: true })
+  await status(settings({ action: 'remove', email: owner }), 400)
+  await status(settings({ action: 'add', email: 'bad' }), 400)
+  await ok(settings({ action: 'visibility', publicRead: false }))
+  for (const viewer of [null, email]) {
+    account = viewer
+    await status(records.GET(), 403)
+    await status(download(key), 403)
+  }
+  account = owner
+  await ok(settings({ action: 'add', email: email.toUpperCase() }))
+  assert.deepEqual(await ok(settings()), { readers: [email], publicRead: false })
+  account = email
+  assert.equal((await ok(records.GET())).find((item) => item.id === id).notes, '')
+  await status(download(key), 200)
+  await status(save(piece), 403)
+  await status(save(piece, true), 403)
+  await status(upload(id), 403)
+  await status(settings(), 403)
+  await status(settings({ action: 'visibility', publicRead: true }), 403)
+  account = owner
+  await ok(settings({ action: 'remove', email }))
+  account = email
+  await status(records.GET(), 403)
+  await status(download(key), 403)
+  account = owner
+  await ok(settings({ action: 'visibility', publicRead: true }))
+  env.VERCEL_ENV = 'preview'
+  await status(records.GET(), 403)
+  await status(download(key), 403)
+  await status(settings(), 403)
+  await status(save(piece), 403)
 })

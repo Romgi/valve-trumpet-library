@@ -1,0 +1,141 @@
+.account {
+  overflow-wrap: anywhere;
+}
+.account .caption,
+.account [role='alert'] {
+  margin: 7px 0 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.account-heading,
+.account-add,
+.account .reader-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.account-heading .caption {
+  margin-top: 3px;
+}
+.account-login {
+  margin-top: 16px;
+  min-height: 40px;
+}
+.account [role='alert'] + button {
+  margin-top: 10px;
+}
+.account-readers,
+.account .action-list {
+  padding-top: 18px;
+  margin-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.account .action-list {
+  padding-top: 10px;
+}
+.account-add {
+  align-items: flex-end;
+  gap: 8px;
+  margin: 15px 0 10px;
+}
+.account-add .field {
+  flex: 1;
+}
+.account-add button {
+  min-height: 46px;
+  padding: 0 14px;
+  gap: 5px;
+}
+.account .reader-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.account .reader-list li {
+  flex-wrap: wrap;
+  gap: 0 6px;
+  min-height: 50px;
+  font-weight: 600;
+  font-size: 0.94rem;
+  border-top: 1px solid var(--line);
+}
+.account .reader-list li > span {
+  flex: 1;
+  padding: 9px 0;
+}
+.account .reader-list .plain {
+  padding: 0 8px;
+  font-size: 0.875rem;
+}
+.account-confirm {
+  width: 100%;
+  padding-bottom: 12px;
+}
+.account-confirm .caption {
+  margin: 0 0 12px;
+}
+@media (max-width: 380px) {
+  .account-heading .secondary {
+    padding: 0 11px;
+  }
+  .account-add button svg {
+    display: none;
+  }
+}
+
+.account-gate {
+  width: min(100%, 450px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: clamp(20px, 5vw, 30px);
+  background: white;
+  text-align: left;
+}
+.account-gate > .secondary,
+.account-gate .account-login {
+  margin-top: 22px;
+}
+.account-gate .account-heading .caption {
+  color: var(--ink);
+  font-weight: 650;
+  margin: 14px 0 3px;
+}
+
+.account-visibility .choice {
+  max-width: 100%;
+  margin: 12px 0 10px;
+}
+.account-list-title {
+  margin-top: 20px;
+  font-size: 1.04rem;
+}
+.account-visibility[inert] {
+  opacity: 0.65;
+}
+.account-confirm .row-end {
+  justify-content: end;
+  gap: 8px;
+}
+
+.sign-in-page {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  padding: 32px 20px;
+  min-height: 87svh;
+  gap: 28px;
+}
+.privacy-link {
+  font-size: 0.8125rem;
+  font-weight: 620;
+  text-align: center;
+  padding: 12px 0 32px;
+}
+.privacy-link a {
+  color: var(--gray);
+  text-underline-offset: 3px;
+}
+.privacy-link a:hover {
+  color: var(--ink);
+}

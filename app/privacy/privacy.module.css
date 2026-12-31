@@ -1,0 +1,74 @@
+.header {
+  border-bottom: 1px solid var(--line);
+}
+.header > div,
+.header a {
+  display: flex;
+  align-items: center;
+}
+.header > div {
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 82px;
+}
+.header a {
+  min-height: 44px;
+  gap: 8px;
+  font-size: 0.9375rem;
+  font-weight: 680;
+  text-decoration: none;
+  color: var(--ink);
+}
+.header a:hover,
+.header a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+.policy {
+  margin: 0 auto;
+  width: min(87%, 41rem);
+  padding: 56px 0 92px;
+  overflow-wrap: anywhere;
+}
+.policy h1 {
+  margin-bottom: 20px;
+}
+.policy p {
+  color: #48484f;
+  line-height: 1.72;
+  font-weight: 500;
+}
+.policy p + p {
+  margin-top: 14px;
+}
+.policy h2 {
+  margin: 36px 0 10px;
+  font-size: 1.3rem;
+}
+.policy a {
+  color: var(--ink);
+  text-decoration-color: #94949a;
+  text-underline-offset: 0.2em;
+  font-weight: 670;
+}
+.policy a:hover,
+.policy a:focus-visible {
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+}
+@media (max-width: 650px) {
+  .header > div {
+    min-height: 68px;
+  }
+  .header a {
+    font-size: 0.875rem;
+    gap: 5px;
+  }
+  .policy {
+    padding: 34px 0 60px;
+  }
+  .policy h2 {
+    font-size: 1.16rem;
+    margin-top: 28px;
+  }
+}
