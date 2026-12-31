@@ -20,7 +20,8 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   if (!(await administrator(req))) return denied()
-  if (await writesPaused()) return failure('Storage is moving. Keep this tab open and retry in a few minutes.', 503)
+  if (await writesPaused())
+    return failure('Storage is moving. Keep this tab open and retry in a few minutes.', 503)
   if (Number(req.headers.get('content-length')) > 2048) return failure('Invalid request.')
   const change = accessChange.safeParse(await req.json().catch(() => null))
   if (!change.success)

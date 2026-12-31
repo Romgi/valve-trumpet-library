@@ -16,6 +16,7 @@ let account = owner
 const env = {
   NODE_ENV: 'production',
   VERCEL_ENV: 'production',
+  VALVE_STORAGE: 'vercel',
   VERCEL: '1',
   VALVE_ADMIN_EMAIL: owner,
 }

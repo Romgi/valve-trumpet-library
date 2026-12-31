@@ -1,5 +1,4 @@
-import { writesPaused } from '@/app/objects'
-import { get, put } from '@/app/objects'
+import { get, put, writesPaused } from '@/app/objects'
 import { administrator, audience } from '@/app/access'
 import { validSheet, folder, failure, fetchLibrary } from '@/app/storage'
 import { fileKeys } from '@/app/music'
@@ -33,7 +32,8 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   if (!(await administrator(req)))
     return failure('Sign in as the administrator to upload pages.', 403)
-  if (await writesPaused()) return failure('Storage is moving. Keep this tab open and retry in a few minutes.', 503)
+  if (await writesPaused())
+    return failure('Storage is moving. Keep this tab open and retry in a few minutes.', 503)
   const id = new URL(req.url).searchParams.get('piece') || ''
   const key = id + '/' + crypto.randomUUID() + '.jpg'
   if (!validSheet.test(key) || req.headers.get('Content-Type') !== 'image/jpeg')

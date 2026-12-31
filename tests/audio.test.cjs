@@ -15,6 +15,7 @@ function setup(t) {
   const saved = process.env
   const env = {
     VERCEL_ENV: 'production',
+    VALVE_STORAGE: 'vercel',
     VERCEL_OIDC_TOKEN: 'dummy.' + encode({ exp: Math.ceil(Date.now() / 1000) + 3600 }) + '.test',
     BLOB_STORE_ID: 'store_offline',
     BLOB_WEBHOOK_PUBLIC_KEY: 'unused-in-offline-test',

@@ -50,8 +50,16 @@ function setup(t, mode) {
     else assert.deepEqual(google, [])
     assert.equal(responses.length, 0)
   })
-  return { api: load('objects'), legacy, google, responses }
+  return { api: load('objects'), legacy, google, responses, env }
 }
+
+test('losing the production provider setting cannot silently reopen the old store', async (t) => {
+  const { api, legacy, env } = setup(t, undefined)
+  env.VERCEL_ENV = 'production'
+  await assert.rejects(api.get(readers, read), /Unknown storage configuration/)
+  await assert.rejects(api.put(catalog, '[]', write), /Unknown storage configuration/)
+  assert.deepEqual(legacy, [])
+})
 
 test('copying keeps reads on the source and prevents writes and deletes in either store', async (t) => {
   const { api, legacy } = setup(t, 'copying')
