@@ -37,8 +37,7 @@ export default function Privacy() {
             played are hidden from readers.
           </p>
           <p>
-            The owner manages a list of approved reader email addresses. Valve stores these
-            addresses in private Vercel Blob storage until the owner removes them. Removing an
+            The owner manages a private list of approved reader email addresses. Removing an
             address from the list only limits access while the library is restricted.
           </p>
         </section>
@@ -78,8 +77,10 @@ export default function Privacy() {
         <section>
           <h2>Service providers</h2>
           <p>
-            Vercel hosts Valve and stores the library. Google provides sign-in. For details on how
-            each provider handles information, see the{' '}
+            Vercel hosts Valve and handles requests for the library. Google provides sign-in and
+            private cloud storage for scores, recordings, the catalog and access settings.
+            A private copy from the storage transfer may remain on Vercel for recovery.
+            For details on how each provider handles information, see the{' '}
             <a href="https://vercel.com/legal/privacy-notice">Vercel Privacy Notice</a> and the{' '}
             <a href="https://policies.google.com/privacy">Google Privacy Policy</a>.
           </p>
