@@ -30,7 +30,7 @@ async function request(url: URL, init: Init) {
   headers.set('Authorization', 'Bearer ' + (await googleAccessToken()))
   const response = await fetch(url, {
     ...init,
-    signal: init.signal ?? (init.method === 'POST' ? AbortSignal.timeout(90_000) : undefined),
+    signal: init.signal ?? AbortSignal.timeout(90_000),
     headers,
     cache: 'no-store',
     redirect: 'error',
@@ -38,7 +38,9 @@ async function request(url: URL, init: Init) {
   if (!response) throw Error('Could not contact Google Cloud Storage.')
   if (response.ok) return response
   // Avoid returning upstream error bodies, bucket URLs or response headers to clients.
-  await response.body?.cancel().catch(() => {})
+  // Next.js may tee a GET response. Waiting on one branch's cancellation
+  // can deadlock until the framework releases the other branch.
+  void response.body?.cancel().catch(() => {})
   if (response.status === 404) throw new BlobNotFoundError('Object not found.')
   if (response.status === 412) throw new BlobPreconditionFailedError('Object version changed.')
   throw Error('Google Cloud Storage request failed (HTTP ' + response.status + ').')
@@ -96,7 +98,7 @@ export async function get(key: string, options: ReadOptions = { access: 'private
     if (key.endsWith('.json') && !/^\d+$/.test(etag)) {
       // Some proxies omit custom headers. In that case discard these bytes
       // and require the version from metadata on the replacement download.
-      await res.body?.cancel().catch(() => {})
+      void res.body?.cancel().catch(() => {})
       etag = (await head(key, options)).etag
       url.searchParams.set('ifGenerationMatch', etag)
       res = await request(url, init)
@@ -198,7 +200,7 @@ export async function beginAudioUpload(
     body: JSON.stringify({ contentType, cacheControl: 'private, no-store' }),
   })
   const location = res.headers.get('location')
-  await res.body?.cancel().catch(() => {})
+  void res.body?.cancel().catch(() => {})
   const session = location && URL.canParse(location) ? new URL(location) : null
   if (
     !session ||

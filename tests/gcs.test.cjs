@@ -224,3 +224,14 @@ test('a proxy omitting generation headers cannot pair stale bytes with a newer c
   assert.equal(requests[2].url.searchParams.get('ifGenerationMatch'), generation)
   await assert.rejects(api.get(catalog), api.BlobPreconditionFailedError)
 })
+
+test('a missing object returns even if Next.js retains another branch of its response', { timeout: 2000 }, async (t) => {
+  const { api, responses } = fixture(t)
+  const [a, b] = new ReadableStream({ start(c) { c.enqueue(new Uint8Array([0])) } }).tee()
+  responses.push(new Response(a, { status: 404 }))
+  try {
+    await assert.rejects(api.head(recording), api.BlobNotFoundError)
+  } finally {
+    void b.cancel()
+  }
+})
