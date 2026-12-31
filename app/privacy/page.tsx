@@ -79,7 +79,6 @@ export default function Privacy() {
           <p>
             Vercel hosts Valve and handles requests for the library. Google provides sign-in and
             private cloud storage for scores, recordings, the catalog and access settings.
-            A private copy from the storage transfer may remain on Vercel for recovery.
             For details on how each provider handles information, see the{' '}
             <a href="https://vercel.com/legal/privacy-notice">Vercel Privacy Notice</a> and the{' '}
             <a href="https://policies.google.com/privacy">Google Privacy Policy</a>.
