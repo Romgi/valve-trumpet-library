@@ -46,7 +46,7 @@ function parse(bytes: Uint8Array) {
   }
 }
 
-export async function snapshot() {
+async function snapshot() {
   const [objects, catalog, settings] = await Promise.all([
     media(),
     read(catalogKey),

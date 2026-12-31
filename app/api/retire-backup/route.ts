@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
-import { list, del, BlobPreconditionFailedError } from '@vercel/blob'
-import { snapshot } from '@/app/migrateStorage'
+import { get, list, del, BlobPreconditionFailedError } from '@vercel/blob'
+import { sameData } from '@/app/changes'
+import type { RecordItem } from '@/app/music'
 import * as gcs from '@/app/gcs'
 import { validAudio } from '@/app/audioFiles'
 import { validSheet } from '@/app/storage'
@@ -57,78 +58,45 @@ async function source() {
   return fail('incomplete')
 }
 
-async function verify() {
-  const snap=await snapshot()
-  if(snap.stats.fingerprint!==fingerprint || snap.stats.files!==1057 || snap.stats.bytes!==852624246 || snap.stats.missing)
-    return fail('snapshot changed')
-  const before=await source()
-  if(before.media.length!==snap.files.length || before.stats.unversioned || !before.data.has(catalog))return fail('source versions')
-  const digests:string[]=[]
-  while(digests.length<snap.files.length){
-    const receipt=await gcs.get('migration/'+fingerprint+'/'+digests.length+'.json')
-    if(!receipt)return fail('receipt')
-    const values=await new Response(receipt.stream).json()
-    if(!Array.isArray(values)||values.length!==Math.min(100,snap.files.length-digests.length)||
-      !values.every(d=>typeof d==='string'&&/^[A-Za-z0-9+/]{22}==$/.test(d)))return fail('receipt format')
-    digests.push(...values)
-  }
-  const proof:Record<string,string>={}
-  for(let i=0;i<snap.files.length;i+=12) {
-    await Promise.all(snap.files.slice(i,i+12).map(async (item,j)=>{
-      const original=before.data.get(item.key)
-      if(!original || identify(item)!==identify(original))return fail('original changed')
-      const g=await gcs.head(item.key)
-      if(g.size!==item.size || g.md5Hash!==digests[i+j])return fail('google mismatch')
-      proof[identify(original)]=digests[i+j]
-    }))
-  }
-  const same:Record<string,boolean>={}
-  for(const [key,bytes] of [[catalog,snap.catalogBytes],[readers,snap.settingsBytes]] as const){
-    const google=await gcs.get(key)
-    if(!google)return fail('missing live metadata')
-    const original=before.data.get(key)
-    const match=Buffer.from(await new Response(google.stream).arrayBuffer()).equals(bytes)
-    same[key===catalog?'catalog':'access']=match
-    if(!match)return fail(key===catalog?'catalog updated':'access updated')
-    if(original) {
-      if(original.size!==bytes.byteLength)return fail('metadata size')
-      proof[identify(original)]=createHash('md5').update(bytes).digest('base64')
-    }
-  }
-  if((await snapshot()).stats.fingerprint!==fingerprint)return fail('source changed')
-  const serialized=JSON.stringify(proof)
-  return reply({verified:snap.files.length,bytes:snap.stats.bytes,same,source:before.stats,proof:serialized,signature:sign(serialized)})
-}
-
-async function retire(proof:string,signature:string,metadata:boolean) {
+async function checkCatalog(proof:string,signature:string,remove:boolean) {
   if(typeof proof!=='string'||typeof signature!=='string'||!hex.test(signature)||
       !timingSafeEqual(Buffer.from(signature),Buffer.from(sign(proof))))return fail('invalid proof')
   const allowed:Record<string,string>=JSON.parse(proof)
-  if(![1058,1059].includes(Object.keys(allowed).length))return fail('unexpected scope')
+  if(Object.keys(allowed).length!==1058)return fail('unexpected scope')
   const current=await source()
-  const matches=(r:Row)=>strong(r)&&Object.hasOwn(allowed,identify(r))
-  if([...current.data.values()].some(r=>!matches(r)))return fail('source version changed')
-  if(metadata && current.media.length)return fail('media remains')
-  const batch:Row[]=metadata?[catalog,readers].flatMap(k=>current.data.has(k)?[current.data.get(k)!]:[]):current.media.slice(0,100)
-  // Recheck the exact destination just before each group of conditional deletes.
-  const n=metadata?1:4
-  let removed=0,bytes=0
-  for(let i=0;i<batch.length;i+=n) {
-    const rows=batch.slice(i,i+n)
-    await Promise.all(rows.map(async row=>{
-      if(!matches(row) || !isMedia(row.key)&&row.key!==catalog&&row.key!==readers)return fail('scope')
-      const g=await gcs.head(row.key)
-      if(g.md5Hash!==allowed[identify(row)]||g.size!==row.size)return fail('destination changed')
-    }))
-    if(!(Number(until)>Date.now()))return fail('expired')
-    await Promise.all(rows.map(async row=>{
-      await del(row.key,{ifMatch:row.etag,abortSignal:AbortSignal.timeout(18000)})
-      removed++
-      bytes+=row.size
-    }))
-    if(!metadata)await new Promise(r=>setTimeout(r,225))
+  const row=current.data.get(catalog)
+  if(current.stats.total!==1||!row||!strong(row)||!Object.hasOwn(allowed,identify(row)))return fail('source version changed')
+  const [old,live,access]=await Promise.all([
+    get(catalog,{access:'private',useCache:false,headers:{'accept-encoding':'identity'}}),
+    gcs.get(catalog),gcs.get(readers),
+  ])
+  if(old?.statusCode!==200||!live||!access)return fail('metadata missing')
+  const oldBytes=Buffer.from(await new Response(old.stream).arrayBuffer())
+  if(oldBytes.length!==row.size || createHash('md5').update(oldBytes).digest('base64')!==allowed[identify(row)])
+    return fail('old catalog changed')
+  const settings=await new Response(access.stream).json()
+  if(typeof settings.publicRead!=='boolean'||!Array.isArray(settings.readers))return fail('settings')
+  const prior=new Map<string,RecordItem|null>(JSON.parse(oldBytes.toString()))
+  const active=new Map<string,RecordItem|null>(await new Response(live.stream).json())
+  let changes=0, additions=0
+  for(const [id,item] of prior) {
+    if(!active.has(id))return fail('missing entry')
+    const now=active.get(id)
+    if(sameData(item,now))continue
+    if(!item||!now||item.kind!=='piece'||now.kind!=='piece'||now.revision<=item.revision)return fail('different entry')
+    const {recordings: tracks=[], revision: previous, ...priorFields}=item
+    const {recordings: updated=[], revision: next,...activeFields}=now
+    if(!sameData(priorFields,activeFields))return fail('fields updated')
+    if(!tracks.every(t=>updated.some(u=>sameData(t,u))))return fail('tracks updated')
+    changes++
+    for(const track of updated) {
+      if(!validAudio.test(track.key)||!(await gcs.head(track.key)).size)return fail('recording missing')
+      if(!tracks.some(t=>t.key===track.key))additions++
+    }
   }
-  return reply({removed,bytes,prior:current.stats})
+  if((await gcs.head(catalog)).etag!==live.blob.etag)return fail('active save')
+  if(remove)await del(catalog,{ifMatch:row.etag,abortSignal:AbortSignal.timeout(18000)})
+  return reply({oldContentsPreserved:true,changes,additions,removed:remove?1:0,bytes:row.size})
 }
 
 export async function POST(req: Request) {
@@ -136,8 +104,7 @@ export async function POST(req: Request) {
   try {
     const {action,proof,signature}=await req.json()
     if(action==='status')return reply((await source()).stats)
-    if(action==='verify')return await verify()
-    if(action==='media'||action==='metadata')return await retire(proof,signature,action==='metadata')
+    if(action==='compare'||action==='metadata')return await checkCatalog(proof,signature,action==='metadata')
     return reply({error:'unknown action'},400)
   }catch(error){
     const name=error instanceof Error ? error.name : ''
