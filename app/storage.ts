@@ -1,4 +1,4 @@
-import { BlobNotFoundError, BlobPreconditionFailedError, del, get, head, put } from '@vercel/blob'
+import { BlobNotFoundError, BlobPreconditionFailedError, del, get, head, put } from './objects'
 import { audioType, validAudio, maxAudioBytes } from './audioFiles'
 import { samples, type RecordItem } from './music'
 import { sameData } from './changes'

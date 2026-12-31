@@ -4,8 +4,8 @@ const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
 const ts = require('typescript')
 
-// Exercise the real Blob client, server SDK and permissions. Replace only
-// network requests, the identity provider and the catalog with local fixtures.
+// Exercise the real Blob SDK, Google adapter, and permissions with local
+// fixtures in place of network, identity and the catalog.
 const origin = 'https://valve.invalid'
 const owner = 'owner@gmail.com'
 const sample = Buffer.from('0123456789')
@@ -22,6 +22,7 @@ function setup(t) {
     VALVE_PRIVATE_PROJECT: 'enabled',
     VALVE_PUBLIC_READ: 'enabled',
     VALVE_ADMIN_EMAIL: owner,
+    VALVE_GCS_BUCKET: 'valve-audio-test',
   }
   process.env = env
   globalThis.location = { href: origin }
@@ -38,9 +39,13 @@ function setup(t) {
     grants: [],
     uploads: [],
     parts: [],
+    sessions: [],
+    offset: null,
+    completed: false,
   }
   const deps = {
     'server-only': {},
+    './gcpAuth': { googleAccessToken: async () => 'offline' },
     './session': {
       currentIdentity: async () => state.email && { email: state.email },
       normalizeEmail: (value) => value.toLowerCase(),
@@ -69,6 +74,8 @@ function setup(t) {
   const formats = load('audioFiles')
   deps['./audioFiles'] = deps['@/app/audioFiles'] = formats
   deps['./origin'] = load('origin')
+  deps['./gcs'] = deps['@/app/gcs'] = load('gcs')
+  deps['./objects'] = deps['@/app/objects'] = load('objects')
   deps['@/app/access'] = load('access')
   const route = load('api/audio/route')
   const { uploadAudio } = load('uploadAudio')
@@ -79,32 +86,78 @@ function setup(t) {
         headers: range ? { Range: range } : {},
       }),
     )
-  const post = (path, site = origin) =>
+  const post = (path, site = origin, size) =>
     route.POST(
       new Request(origin + '/api/audio', {
         method: 'POST',
         headers: { Origin: site, 'X-Valve': 'library' },
-        body: JSON.stringify({
-          type: 'blob.generate-presigned-url',
-          payload: { multipart: false, pathname: path },
-        }),
+        body: JSON.stringify(
+          size !== undefined
+            ? { type: 'audio.start', key: path, size }
+            : {
+                type: 'blob.generate-presigned-url',
+                payload: { multipart: false, pathname: path },
+              },
+        ),
       }),
     )
 
   t.mock.method(globalThis, 'fetch', async (input, init) => {
-    const url = new URL(input)
+    const url = new URL(input, origin)
     const h = new Headers(init.headers)
     if (url.origin === origin) {
       const res = await route.POST(
         new Request(url, { ...init, headers: { ...init.headers, Origin: origin } }),
       )
-      assert.equal(res.status, 200)
-      assert.match(res.headers.get('cache-control'), /no-store/)
+      if (res.ok) assert.match(res.headers.get('cache-control'), /no-store/)
       return res
     }
-    if (url.hostname === 'offline.private.blob.vercel-storage.com') {
-      if (url.pathname === '/permissions/readers.json') return new Response(null, { status: 404 })
-      assert.equal(url.pathname, '/' + key)
+    const google = url.hostname === 'storage.googleapis.com'
+    if (google && init.method === 'PUT') {
+      const current = state.sessions.at(-1)
+      assert.equal(url.href, current.url)
+      assert.equal(h.get('content-range'), 'bytes */' + current.size)
+      assert.equal(init.credentials, 'omit')
+      assert.equal(h.has('authorization'), false)
+      if (state.completed) return Response.json({ name: current.key, size: current.size })
+      return new Response(null, {
+        status: 308,
+        headers: { range: 'bytes=0-' + (state.offset - 1) },
+      })
+    }
+    if (google && init.method === 'POST') {
+      assert.equal(h.get('authorization'), 'Bearer offline')
+      assert.equal(url.searchParams.get('uploadType'), 'resumable')
+      assert.equal(url.searchParams.get('ifGenerationMatch'), '0')
+      const location = url.origin + url.pathname + '?upload_id=test'
+      state.sessions.push({
+        key: url.searchParams.get('name'),
+        size: Number(h.get('x-upload-content-length')),
+        type: h.get('x-upload-content-type'),
+        origin: h.get('origin'),
+        url: location,
+      })
+      return new Response(null, { headers: { Location: location } })
+    }
+    if (google || url.hostname === 'offline.private.blob.vercel-storage.com') {
+      const path = decodeURIComponent(url.pathname)
+      assert.equal(env.VALVE_STORAGE === 'google', google)
+      if (path.endsWith('/permissions/readers.json')) {
+        if (!google) return new Response(null, { status: 404 })
+        return Response.json(
+          { publicRead: env.VALVE_PUBLIC_READ === 'enabled', readers: [] },
+          { headers: { 'x-goog-generation': '100' } },
+        )
+      }
+      assert.equal(path, google ? '/storage/v1/b/valve-audio-test/o/' + key : '/' + key)
+      if (google && !url.searchParams.has('alt')) {
+        state.reads.push('head')
+        return Response.json({
+          size: String(sample.length),
+          generation: '123',
+          contentType: 'audio/mpeg',
+        })
+      }
       const range = h.get('range')
       state.reads.push(range)
       if (!range || state.ignoreRange)
@@ -259,4 +312,120 @@ test('playing or seeking an old URL respects private tracks, deleted references 
   assert.equal((await read()).status, 404)
   assert.equal((await read(null, 'GET', 'permissions/readers.json')).status, 400)
   assert.equal(state.reads.length, 1)
+})
+
+function googleFixture(t) {
+  const fixture = setup(t)
+  const { state } = fixture
+  fixture.env.VALVE_STORAGE = 'google'
+  const prior = globalThis.XMLHttpRequest
+  t.after(() => {
+    if (prior) globalThis.XMLHttpRequest = prior
+    else delete globalThis.XMLHttpRequest
+  })
+  globalThis.XMLHttpRequest = class {
+    upload = {}
+    headers = new Headers()
+    open(method, url) {
+      assert.equal(method, 'PUT')
+      assert.equal(url, state.sessions.at(-1).url)
+    }
+    setRequestHeader(key, value) {
+      this.headers.set(key, value)
+    }
+    send(file) {
+      const current = state.sessions.at(-1)
+      assert.equal(this.headers.get('Content-Type'), current.type)
+      assert.equal(this.headers.has('Authorization'), false)
+      state.parts.push({ range: this.headers.get('Content-Range'), size: file.size })
+      this.upload.onprogress({ loaded: file.size / 2 })
+      if (this.aborted) return
+      if (state.offset && state.parts.length === 1) {
+        this.status = 0
+        this.onerror()
+      } else {
+        this.response = { name: current.key, size: String(current.size) }
+        this.status = 201
+        this.onload()
+      }
+      this.onloadend()
+    }
+    abort() {
+      this.aborted = true
+      this.onabort()
+      this.onloadend()
+    }
+  }
+  return fixture
+}
+
+test('upload authorization follows storage mode, validates size and stops while writes are paused', async (t) => {
+  const { state, post, formats, env, uploadAudio } = setup(t)
+  env.VALVE_STORAGE = 'google'
+  assert.equal((await post(key, origin, 10)).status, 403)
+  state.email = owner
+  assert.equal((await post(key, 'https://other.invalid', 10)).status, 403)
+  for (const size of [0, -1, 0.5, '10', formats.maxAudioBytes + 1])
+    assert.equal((await post(key, origin, size)).status, 400)
+  assert.equal((await post(key)).status, 409)
+  assert.equal((await post('permissions/readers.json', origin, 10)).status, 400)
+  env.VALVE_STORAGE = 'copying'
+  assert.equal((await post(key, origin, 10)).status, 503)
+  assert.equal((await post(key)).status, 503)
+  await assert.rejects(
+    uploadAudio('suite', new File([sample], 'test.mp3'), () => {}),
+    /Keep this tab open/,
+  )
+  assert.equal(state.grants.length, 0)
+  assert.equal(state.sessions.length, 0)
+})
+
+test('private Google recording uploads report progress, resume from confirmed offsets and support cancellation', async (t) => {
+  const { state, uploadAudio, formats } = googleFixture(t)
+  state.email = owner
+  state.offset = 4
+  const progress = []
+  const file = new File([sample], 'practice.m4a')
+  const path = await uploadAudio('suite', file, (n) => progress.push(n))
+  assert.match(path, formats.validAudio)
+  assert.equal(state.grants.length, 0)
+  assert.equal(state.sessions.length, 1)
+  const session = state.sessions[0]
+  assert.equal(session.key, path)
+  assert.equal(session.origin, origin)
+  assert.equal(session.size, sample.length)
+  assert.equal(session.type, 'audio/mp4')
+  assert.deepEqual(state.parts, [
+    { range: null, size: 10 },
+    { range: 'bytes 4-9/10', size: 6 },
+  ])
+  assert.deepEqual(progress, [50, 70, 100])
+  state.completed = true
+  state.parts.length = 0
+  await uploadAudio('suite', file, () => {})
+  assert.equal(state.parts.length, 1)
+  const ctrl = new AbortController()
+  await assert.rejects(
+    uploadAudio('suite', file, () => ctrl.abort(), ctrl.signal),
+    { name: 'AbortError' },
+  )
+})
+
+test('Google playback honors the same public, private and revoked access rules, including range requests', async (t) => {
+  const { state, read, env } = setup(t)
+  env.VALVE_STORAGE = 'google'
+  assert.equal(await (await read()).text(), '0123456789')
+  const res = await read('bytes=0-1')
+  assert.equal(res.status, 206)
+  assert.equal(res.headers.get('content-range'), 'bytes 0-1/10')
+  assert.equal(await res.text(), '01')
+  const before = state.reads.length
+  state.track.private = true
+  assert.equal((await read('bytes=2-4')).status, 404)
+  state.track.private = false
+  env.VALVE_PUBLIC_READ = 'disabled'
+  assert.equal((await read()).status, 403)
+  assert.equal(state.reads.length, before)
+  state.email = owner
+  assert.equal((await read(null, 'HEAD')).headers.get('content-length'), '10')
 })

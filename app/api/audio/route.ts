@@ -1,7 +1,9 @@
-import { BlobNotFoundError, get, head, issueSignedToken } from '@vercel/blob'
+import { issueSignedToken } from '@vercel/blob'
 import { handleUploadPresigned } from '@vercel/blob/client'
 import { administrator, audience, visibleLibrary } from '@/app/access'
 import { audioType, maxAudioBytes, validAudio } from '@/app/audioFiles'
+import { beginAudioUpload } from '@/app/gcs'
+import { BlobNotFoundError, get, head, usingGoogle, writesPaused } from '@/app/objects'
 import { failure, fetchLibrary } from '@/app/storage'
 
 export const dynamic = 'force-dynamic'
@@ -10,15 +12,25 @@ export async function POST(req: Request) {
   if (!(await administrator(req))) return failure('Only the owner can upload recordings.', 403)
   if (Number(req.headers.get('content-length')) > 2048) return failure('Invalid upload request.')
   const body = await req.json().catch(() => null)
-  const key = body?.payload?.pathname
-  if (
-    body?.type !== 'blob.generate-presigned-url' ||
-    typeof key !== 'string' ||
-    !validAudio.test(key) ||
-    typeof body.payload.multipart !== 'boolean'
-  )
-    return failure('Invalid recording path.')
+  const start = body?.type === 'audio.start'
+  const key = start ? body.key : body?.payload?.pathname
+  if (typeof key !== 'string' || !validAudio.test(key)) return failure('Invalid recording path.')
+  const headers = { 'Cache-Control': 'private, no-store' }
   try {
+    if (await writesPaused())
+      return failure('Storage is being moved. Retry the upload in a moment.', 503)
+    const google = await usingGoogle()
+    if (start) {
+      const size = body.size
+      if (!Number.isSafeInteger(size) || size <= 0 || size > maxAudioBytes)
+        return failure('Choose a recording up to 200 MB.')
+      if (!google) return Response.json({ provider: 'vercel' }, { headers })
+      const session = await beginAudioUpload(key, audioType(key)!, size, req.headers.get('origin')!)
+      return Response.json({ provider: 'google', session }, { headers })
+    }
+    if (body.type !== 'blob.generate-presigned-url' || typeof body.payload.multipart !== 'boolean')
+      return failure('Invalid upload request.')
+    if (google) return failure('Reload Valve before uploading a recording.', 409)
     const result = await handleUploadPresigned({
       body,
       request: req,
@@ -33,7 +45,7 @@ export async function POST(req: Request) {
         urlOptions: { allowOverwrite: false, addRandomSuffix: false },
       }),
     })
-    return Response.json(result, { headers: { 'Cache-Control': 'private, no-store' } })
+    return Response.json(result, { headers })
   } catch {
     return failure('Couldn’t start the upload. Please try again.', 503)
   }
@@ -92,6 +104,7 @@ async function serve(req: Request) {
   let part
   if (req.method === 'HEAD' || range) {
     const { size } = await head(key, { abortSignal: req.signal })
+    if (!size || size > maxAudioBytes) return failure('Recording unavailable.', 404)
     if (req.method === 'HEAD') {
       headers.set('Content-Length', String(size))
       return new Response(null, { headers })
@@ -108,6 +121,10 @@ async function serve(req: Request) {
 
   const file = await get(key, { ...options, headers: upstream })
   if (!file || !file.stream) return failure('Recording unavailable.', 404)
+  if (file.blob.size > maxAudioBytes) {
+    await file.stream.cancel().catch(() => {})
+    return failure('Recording unavailable.', 404)
+  }
   if (!part) {
     if (file.blob.size) headers.set('Content-Length', String(file.blob.size))
     return new Response(file.stream, { headers })

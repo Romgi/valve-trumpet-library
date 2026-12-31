@@ -1,3 +1,4 @@
+import { writesPaused } from '@/app/objects'
 import { z } from 'zod'
 import { administrator, audience, visibleLibrary } from '@/app/access'
 import { validSheet, remove, failure, fetchLibrary, saveRecord } from '@/app/storage'
@@ -112,6 +113,7 @@ export async function GET(req?: Request) {
 export async function POST(req: Request) {
   if (!(await administrator(req)))
     return failure('Sign in as the administrator to save changes.', 403)
+  if (await writesPaused()) return failure('Storage is moving. Keep this tab open and retry in a few minutes.', 503)
   const parsed = z
     .object({ item: record, del: z.boolean().optional() })
     .safeParse(await req.json().catch(() => null))

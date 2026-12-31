@@ -1,6 +1,6 @@
 import 'server-only'
 import { sameOrigin } from './origin'
-import { BlobPreconditionFailedError, get, put } from '@vercel/blob'
+import { BlobPreconditionFailedError, get, put } from './objects'
 import { z } from 'zod'
 import { currentIdentity, normalizeEmail } from './session'
 import { type RecordItem } from './music'
