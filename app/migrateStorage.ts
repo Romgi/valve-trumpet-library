@@ -144,26 +144,17 @@ async function transfer({ key, size }: FileInfo) {
   })
   const source = await read(key)
   if (source?.statusCode !== 200) throw Error('Source file unavailable.')
-  const hash = createHash('md5')
-  let count = 0
-  const stream = source.stream.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        count += chunk.byteLength
-        hash.update(chunk)
-        controller.enqueue(chunk)
-      },
-    }),
-  )
-  if (existing) await stream.pipeTo(new WritableStream())
+  // Separate the incoming and outgoing connections. Next.js can otherwise
+  // leave an outbound streaming fetch waiting for the upstream Blob stream.
+  const bytes = new Uint8Array(await new Response(source.stream).arrayBuffer())
+  if (bytes.length !== size) throw Error('Source file size changed.')
+  const digest = checksum(bytes)
   const destination =
     existing ??
-    (await gcs.putObject(key, stream, {
+    (await gcs.putObject(key, bytes, {
       contentType: audioType(key) ?? 'image/jpeg',
       length: size,
     }))
-  if (count !== size) throw Error('Source file size changed.')
-  const digest = hash.digest('base64')
   verify(destination, size, digest)
   return { digest, existing: !!existing }
 }

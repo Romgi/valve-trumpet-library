@@ -99,7 +99,7 @@ function setup() {
       assert.equal(opts.ifMatch, undefined)
       if (destination.has(path)) throw new BlobPreconditionFailedError()
       if (!path.endsWith('.json')) {
-        assert.ok(body instanceof ReadableStream)
+        assert.ok(body instanceof Uint8Array)
         assert.equal(opts.length, source.get(path).length)
         assert.equal(opts.contentType, path === audio ? 'audio/mp4' : 'image/jpeg')
       }

@@ -30,6 +30,7 @@ async function request(url: URL, init: Init) {
   headers.set('Authorization', 'Bearer ' + (await googleAccessToken()))
   const response = await fetch(url, {
     ...init,
+    signal: init.signal ?? (init.method === 'POST' ? AbortSignal.timeout(90_000) : undefined),
     headers,
     cache: 'no-store',
     redirect: 'error',
